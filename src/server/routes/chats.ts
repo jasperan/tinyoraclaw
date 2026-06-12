@@ -1,23 +1,15 @@
 import { Hono } from 'hono';
+import { SIDECAR_URL, sidecarHeaders } from '../../lib/sidecar';
 
-const SIDECAR_URL = (process.env.TINYORACLAW_SERVICE_URL || 'http://localhost:8100').replace(/\/$/, '');
-const SIDECAR_TOKEN = process.env.TINYORACLAW_SERVICE_TOKEN || '';
-
-function sidecarHeaders(): Record<string, string> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (SIDECAR_TOKEN) {
-        headers['Authorization'] = `Bearer ${SIDECAR_TOKEN}`;
-    }
-    return headers;
-}
-
+// Shape returned by the sidecar's GET /api/sessions (session_service.list_sessions).
 interface SidecarSession {
-    team_id?: string;
-    teamId?: string;
-    session_key?: string;
-    label?: string;
-    created_at?: number | string;
-    channel?: string;
+    team_id: string;
+    session_key: string;
+    session_id: string;
+    agent_id: string;
+    updated_at: number;
+    channel: string | null;
+    label: string | null;
 }
 
 const app = new Hono();
@@ -38,9 +30,9 @@ app.get('/api/chats', async (c) => {
 
         // Map to the format TinyOffice expects
         return c.json(sessions.map((s) => ({
-            teamId: s.team_id || s.teamId || 'unknown',
+            teamId: s.team_id,
             file: s.session_key || s.label || 'session',
-            time: s.created_at ? new Date(s.created_at).getTime() : Date.now(),
+            time: s.updated_at,
             sessionKey: s.session_key,
             label: s.label,
             channel: s.channel,

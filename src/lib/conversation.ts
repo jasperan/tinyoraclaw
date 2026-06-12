@@ -2,20 +2,8 @@ import { Conversation } from './types';
 import { getSettings, getAgents } from './config';
 import { log, emitEvent } from './logging';
 import { enqueueMessage, enqueueResponse } from './db';
+import { sidecarFetch } from './sidecar';
 import { handleLongResponse, collectFiles } from './response';
-
-// ── Sidecar config (for session saving) ─────────────────────────────────────
-
-const SIDECAR_URL = (process.env.TINYORACLAW_SERVICE_URL || 'http://localhost:8100').replace(/\/$/, '');
-const SIDECAR_TOKEN = process.env.TINYORACLAW_SERVICE_TOKEN || '';
-
-function sidecarHeaders(): Record<string, string> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (SIDECAR_TOKEN) {
-        headers['Authorization'] = `Bearer ${SIDECAR_TOKEN}`;
-    }
-    return headers;
-}
 
 // Active conversations — tracks in-flight team message passing
 export const conversations = new Map<string, Conversation>();
@@ -138,9 +126,8 @@ async function saveSessionToOracle(conv: Conversation, agents: Record<string, an
 
         const history = chatLines.join('\n');
 
-        await fetch(`${SIDECAR_URL}/api/sessions/save`, {
+        await sidecarFetch('/api/sessions/save', {
             method: 'POST',
-            headers: sidecarHeaders(),
             body: JSON.stringify({
                 teamId: conv.teamContext.teamId,
                 history,
@@ -179,10 +166,9 @@ export async function completeConversation(conv: Conversation): Promise<void> {
             .join('\n\n------\n\n');
     }
 
-    // Save chat history to Oracle (non-blocking — don't fail the conversation)
-    saveSessionToOracle(conv, agents).catch(e => {
-        log('ERROR', `Background session save failed: ${(e as Error).message}`);
-    });
+    // Save chat history to Oracle (non-blocking — don't fail the conversation).
+    // saveSessionToOracle handles its own errors internally and never rejects.
+    void saveSessionToOracle(conv, agents);
 
     // Detect file references
     finalResponse = finalResponse.trim();

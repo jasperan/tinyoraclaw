@@ -2,23 +2,9 @@ import time
 import uuid
 import logging
 
-import oracledb
+from ..db.lobs import read_lob as _read_lob
 
 logger = logging.getLogger(__name__)
-
-
-async def _read_lob(val):
-    """Read a LOB value to string, or return as-is if already a string."""
-    if val is None:
-        return None
-    if isinstance(val, (oracledb.AsyncLOB,)):
-        return await val.read()
-    if hasattr(val, 'read') and not isinstance(val, str):
-        result = val.read()
-        if hasattr(result, '__await__'):
-            return await result
-        return result
-    return val
 
 
 class TranscriptService:

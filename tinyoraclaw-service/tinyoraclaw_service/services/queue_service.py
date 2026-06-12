@@ -4,25 +4,12 @@ import time
 
 import oracledb
 
+from ..db.lobs import read_lob as _read_lob
 from ..models.queue import EnqueueMessageRequest, EnqueueResponseRequest
 
 logger = logging.getLogger(__name__)
 
 MAX_RETRIES = 5
-
-
-async def _read_lob(val):
-    """Read a LOB value to string, or return as-is if already a string."""
-    if val is None:
-        return None
-    if isinstance(val, (oracledb.AsyncLOB,)):
-        return await val.read()
-    if hasattr(val, 'read'):
-        result = val.read()
-        if hasattr(result, '__await__'):
-            return await result
-        return result
-    return val
 
 
 def _now_ms() -> int:

@@ -10,32 +10,7 @@
  */
 
 import { EventEmitter } from 'events';
-
-// ── Sidecar config ──────────────────────────────────────────────────────────
-
-const SIDECAR_URL = (process.env.TINYORACLAW_SERVICE_URL || 'http://localhost:8100').replace(/\/$/, '');
-const SIDECAR_TOKEN = process.env.TINYORACLAW_SERVICE_TOKEN || '';
-
-function sidecarHeaders(): Record<string, string> {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (SIDECAR_TOKEN) {
-        headers['Authorization'] = `Bearer ${SIDECAR_TOKEN}`;
-    }
-    return headers;
-}
-
-async function sidecarFetch(path: string, opts: RequestInit = {}): Promise<any> {
-    const url = `${SIDECAR_URL}${path}`;
-    const res = await fetch(url, {
-        ...opts,
-        headers: { ...sidecarHeaders(), ...(opts.headers as Record<string, string> || {}) },
-    });
-    if (!res.ok) {
-        const text = await res.text().catch(() => '');
-        throw new Error(`Sidecar ${opts.method || 'GET'} ${path} failed (${res.status}): ${text}`);
-    }
-    return res.json();
-}
+import { SIDECAR_URL, sidecarFetch } from './sidecar';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 

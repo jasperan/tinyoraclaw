@@ -46,7 +46,7 @@ TinyClaw is a multi-agent, multi-team, multi-channel 24/7 AI assistant framework
 </tr>
 <tr>
 <td align="center"><strong>Team Orchestration</strong><br><img src="docs/slides/11-teams.jpg" alt="Teams" width="400"/></td>
-<td align="center"><strong>7 Oracle Tables</strong><br><img src="docs/slides/15-tables.jpg" alt="Oracle Tables" width="400"/></td>
+<td align="center"><strong>Oracle Tables</strong><br><img src="docs/slides/15-tables.jpg" alt="Oracle Tables" width="400"/></td>
 </tr>
 <tr>
 <td align="center"><strong>Web Dashboard</strong><br><img src="docs/slides/18-dashboard.jpg" alt="Dashboard" width="400"/></td>
@@ -107,7 +107,6 @@ Plus Oracle AI Database:
 │  ├── TINY_MEMORIES   (VECTOR(384) + COSINE)     │
 │  ├── TINY_SESSIONS   (JSON CLOB history)         │
 │  ├── TINY_TRANSCRIPTS (audit log)                │
-│  ├── TINY_STATE      (agent K-V store)           │
 │  └── TINY_META       (schema versioning)         │
 ├─────────────────────────────────────────────────┤
 │  TinyOffice (Next.js :3000) ─────────────┘      │
@@ -217,7 +216,6 @@ docker compose --profile adb up tinyoraclaw-service-adb -d
 | `TINY_MEMORIES` | Long-term memory | `VECTOR(384)` + COSINE index for semantic recall |
 | `TINY_SESSIONS` | Chat history | JSON CLOB per team (replaces filesystem .md) |
 | `TINY_TRANSCRIPTS` | Audit log | Full conversation record with agent attribution |
-| `TINY_STATE` | Agent K-V store | Composite PK (agent_id, key) |
 
 All tables support **multi-agent isolation** via `agent_id` column.
 

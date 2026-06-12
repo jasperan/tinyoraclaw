@@ -20,7 +20,7 @@ import fs from 'fs';
 import path from 'path';
 import { MessageData, Conversation, TeamConfig } from './lib/types';
 import {
-    LOG_FILE, CHATS_DIR, FILES_DIR,
+    LOG_FILE, FILES_DIR,
     getSettings, getAgents, getTeams
 } from './lib/config';
 import { log, emitEvent } from './lib/logging';
@@ -38,8 +38,8 @@ import {
     withConversationLock, incrementPending, decrementPending,
 } from './lib/conversation';
 
-// Ensure directories exist
-[FILES_DIR, path.dirname(LOG_FILE), CHATS_DIR].forEach(dir => {
+// Ensure directories exist (chat history lives in Oracle sessions, not on disk)
+[FILES_DIR, path.dirname(LOG_FILE)].forEach(dir => {
     if (!fs.existsSync(dir)) {
         fs.mkdirSync(dir, { recursive: true });
     }

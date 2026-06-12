@@ -4,17 +4,17 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = "0.1.0"
 
-DDL_STATEMENTS = [
-    # ---- TINY_META ----
-    """
+# Each entry is (object_name, ddl). Names are declared here rather than
+# reverse-parsed out of the DDL text at runtime.
+TABLE_DDL = [
+    ("TINY_META", """
     CREATE TABLE TINY_META (
         meta_key   VARCHAR2(100)  PRIMARY KEY,
         meta_value VARCHAR2(4000) NOT NULL,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )
-    """,
-    # ---- TINY_MESSAGES ----
-    """
+    """),
+    ("TINY_MESSAGES", """
     CREATE TABLE TINY_MESSAGES (
         id            NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         message_id    VARCHAR2(512)  NOT NULL UNIQUE,
@@ -33,9 +33,8 @@ DDL_STATEMENTS = [
         updated_at    NUMBER(20)     NOT NULL,
         claimed_by    VARCHAR2(128)
     )
-    """,
-    # ---- TINY_RESPONSES ----
-    """
+    """),
+    ("TINY_RESPONSES", """
     CREATE TABLE TINY_RESPONSES (
         id              NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         message_id      VARCHAR2(512)  NOT NULL,
@@ -50,9 +49,8 @@ DDL_STATEMENTS = [
         created_at      NUMBER(20)     NOT NULL,
         acked_at        NUMBER(20)
     )
-    """,
-    # ---- TINY_MEMORIES ----
-    """
+    """),
+    ("TINY_MEMORIES", """
     CREATE TABLE TINY_MEMORIES (
         memory_id   VARCHAR2(200)  PRIMARY KEY,
         agent_id    VARCHAR2(128)  DEFAULT 'default',
@@ -64,9 +62,8 @@ DDL_STATEMENTS = [
         accessed_at TIMESTAMP      DEFAULT CURRENT_TIMESTAMP,
         access_count NUMBER(10)    DEFAULT 0
     )
-    """,
-    # ---- TINY_SESSIONS ----
-    """
+    """),
+    ("TINY_SESSIONS", """
     CREATE TABLE TINY_SESSIONS (
         session_key  VARCHAR2(200)  PRIMARY KEY,
         session_id   VARCHAR2(200)  NOT NULL,
@@ -77,9 +74,8 @@ DDL_STATEMENTS = [
         channel      VARCHAR2(100),
         label        VARCHAR2(500)
     )
-    """,
-    # ---- TINY_TRANSCRIPTS ----
-    """
+    """),
+    ("TINY_TRANSCRIPTS", """
     CREATE TABLE TINY_TRANSCRIPTS (
         id           VARCHAR2(200)  PRIMARY KEY,
         session_id   VARCHAR2(200)  NOT NULL,
@@ -92,45 +88,51 @@ DDL_STATEMENTS = [
         event_data   CLOB,
         created_at   TIMESTAMP      DEFAULT CURRENT_TIMESTAMP
     )
-    """,
-    # ---- TINY_STATE ----
-    """
-    CREATE TABLE TINY_STATE (
-        agent_id  VARCHAR2(128)  NOT NULL,
-        key       VARCHAR2(256)  NOT NULL,
-        value     CLOB,
-        updated_at TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT pk_tiny_state PRIMARY KEY (agent_id, key)
-    )
-    """,
+    """),
 ]
 
-INDEX_STATEMENTS = [
-    "CREATE INDEX IDX_TINY_MSG_STATUS_AGENT ON TINY_MESSAGES(status, agent, created_at)",
-    "CREATE INDEX IDX_TINY_RESP_CHANNEL ON TINY_RESPONSES(channel, status)",
-    "CREATE INDEX IDX_TINY_MEM_AGENT ON TINY_MEMORIES(agent_id)",
-    "CREATE INDEX IDX_TINY_SESS_TEAM ON TINY_SESSIONS(team_id)",
-    "CREATE INDEX IDX_TINY_TRANS_SESSION ON TINY_TRANSCRIPTS(session_id, sequence_num)",
+INDEX_DDL = [
+    ("IDX_TINY_MSG_STATUS_AGENT", "CREATE INDEX IDX_TINY_MSG_STATUS_AGENT ON TINY_MESSAGES(status, agent, created_at)"),
+    ("IDX_TINY_RESP_CHANNEL", "CREATE INDEX IDX_TINY_RESP_CHANNEL ON TINY_RESPONSES(channel, status)"),
+    ("IDX_TINY_MEM_AGENT", "CREATE INDEX IDX_TINY_MEM_AGENT ON TINY_MEMORIES(agent_id)"),
+    ("IDX_TINY_SESS_TEAM", "CREATE INDEX IDX_TINY_SESS_TEAM ON TINY_SESSIONS(team_id)"),
+    ("IDX_TINY_TRANS_SESSION", "CREATE INDEX IDX_TINY_TRANS_SESSION ON TINY_TRANSCRIPTS(session_id, sequence_num)"),
 ]
 
-VECTOR_INDEX_STATEMENTS = [
-    """
+VECTOR_INDEX_DDL = [
+    ("IDX_TINY_MEM_VEC", """
     CREATE VECTOR INDEX IDX_TINY_MEM_VEC ON TINY_MEMORIES(embedding)
     ORGANIZATION NEIGHBOR PARTITIONS
     DISTANCE COSINE
     WITH TARGET ACCURACY 95
-    """,
+    """),
 ]
 
-ALL_TABLES = [
-    "TINY_META",
-    "TINY_MESSAGES",
-    "TINY_RESPONSES",
-    "TINY_MEMORIES",
-    "TINY_SESSIONS",
-    "TINY_TRANSCRIPTS",
-    "TINY_STATE",
-]
+ALL_TABLES = [name for name, _ in TABLE_DDL]
+
+
+async def _create_idempotently(conn, name, ddl, kind, label, created, errors):
+    """Execute a CREATE statement, ignoring "already exists" errors.
+
+    ``kind`` is the error key ("table" or "index"); ``label`` is the human
+    word used in log messages. For vector indexes the failure is logged at
+    WARNING level (manual setup may be required) rather than ERROR.
+    """
+    already_exists = ("ORA-00955", "ORA-01408") if kind == "index" else ("ORA-00955",)
+    try:
+        cursor = conn.cursor()
+        await cursor.execute(ddl)
+        created.append(name)
+        logger.info("Created %s %s", label, name)
+    except Exception as e:
+        if any(code in str(e) for code in already_exists):
+            logger.debug("%s %s already exists", label.capitalize(), name)
+        elif label == "vector index":
+            logger.warning("Vector index %s error (may need manual setup): %s", name, e)
+            errors.append({kind: name, "error": str(e)})
+        else:
+            logger.error("Error creating %s %s: %s", label, name, e)
+            errors.append({kind: name, "error": str(e)})
 
 
 async def init_schema(pool) -> dict:
@@ -140,50 +142,12 @@ async def init_schema(pool) -> dict:
     errors = []
 
     async with pool.acquire() as conn:
-        # Create tables
-        for ddl in DDL_STATEMENTS:
-            table_name = _extract_table_name(ddl)
-            try:
-                cursor = conn.cursor()
-                await cursor.execute(ddl)
-                tables_created.append(table_name)
-                logger.info("Created table %s", table_name)
-            except Exception as e:
-                if "ORA-00955" in str(e):
-                    logger.debug("Table %s already exists", table_name)
-                else:
-                    logger.error("Error creating table %s: %s", table_name, e)
-                    errors.append({"table": table_name, "error": str(e)})
-
-        # Create regular indexes
-        for idx_ddl in INDEX_STATEMENTS:
-            idx_name = _extract_index_name(idx_ddl)
-            try:
-                cursor = conn.cursor()
-                await cursor.execute(idx_ddl)
-                indexes_created.append(idx_name)
-                logger.info("Created index %s", idx_name)
-            except Exception as e:
-                if "ORA-00955" in str(e) or "ORA-01408" in str(e):
-                    logger.debug("Index %s already exists", idx_name)
-                else:
-                    logger.error("Error creating index %s: %s", idx_name, e)
-                    errors.append({"index": idx_name, "error": str(e)})
-
-        # Create vector indexes
-        for vidx_ddl in VECTOR_INDEX_STATEMENTS:
-            idx_name = _extract_index_name(vidx_ddl)
-            try:
-                cursor = conn.cursor()
-                await cursor.execute(vidx_ddl)
-                indexes_created.append(idx_name)
-                logger.info("Created vector index %s", idx_name)
-            except Exception as e:
-                if "ORA-00955" in str(e) or "ORA-01408" in str(e):
-                    logger.debug("Vector index %s already exists", idx_name)
-                else:
-                    logger.warning("Vector index %s error (may need manual setup): %s", idx_name, e)
-                    errors.append({"index": idx_name, "error": str(e)})
+        for name, ddl in TABLE_DDL:
+            await _create_idempotently(conn, name, ddl, "table", "table", tables_created, errors)
+        for name, ddl in INDEX_DDL:
+            await _create_idempotently(conn, name, ddl, "index", "index", indexes_created, errors)
+        for name, ddl in VECTOR_INDEX_DDL:
+            await _create_idempotently(conn, name, ddl, "index", "vector index", indexes_created, errors)
 
         # Set schema version
         await set_schema_version(pool, SCHEMA_VERSION)
@@ -243,24 +207,3 @@ async def set_schema_version(pool, version: str):
             {"val": version},
         )
         await conn.commit()
-
-
-def _extract_table_name(ddl: str) -> str:
-    """Extract table name from CREATE TABLE statement."""
-    parts = ddl.strip().split()
-    for i, p in enumerate(parts):
-        if p.upper() == "TABLE" and i + 1 < len(parts):
-            return parts[i + 1].strip("(").upper()
-    return "UNKNOWN"
-
-
-def _extract_index_name(ddl: str) -> str:
-    """Extract index name from CREATE INDEX statement."""
-    parts = ddl.strip().split()
-    for i, p in enumerate(parts):
-        if p.upper() == "INDEX" and i + 1 < len(parts):
-            name = parts[i + 1].strip().upper()
-            if name == "IF":
-                continue
-            return name
-    return "UNKNOWN"
