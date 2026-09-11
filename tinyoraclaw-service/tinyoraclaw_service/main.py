@@ -1,5 +1,6 @@
 import hmac
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -103,7 +104,16 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    # Explicit localhost allowlist rather than a wildcard: the service has no authentication unless
+    # TINYORACLAW_SERVICE_TOKEN is set, so a wildcard would let any website the user visits read
+    # their memory/chat data. Add other UI origins via TINYORACLAW_CORS_ORIGINS if needed.
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv(
+            "TINYORACLAW_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"
+        ).split(",")
+        if origin.strip()
+    ],
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -138,7 +148,9 @@ if __name__ == "__main__":
     settings = TinyoraclawSettings()
     uvicorn.run(
         "tinyoraclaw_service.main:app",
-        host="0.0.0.0",
+        # Loopback by default; the container image passes --host explicitly when a broader bind is
+        # required inside a container.
+        host=os.getenv("TINYORACLAW_SERVICE_HOST", "127.0.0.1"),
         port=settings.tinyoraclaw_service_port,
         reload=True,
     )

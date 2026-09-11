@@ -39,8 +39,14 @@ export function startApiServer(
 ): http.Server {
     const app = new Hono();
 
-    // CORS middleware
-    app.use('/*', cors());
+    // CORS middleware — explicit localhost allowlist. The API is unauthenticated unless
+    // TINYCLAW_API_TOKEN is set, so a wildcard origin would let any website the user visits read
+    // chat and log data.
+    const allowedOrigins = (process.env.TINYCLAW_CORS_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000')
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean);
+    app.use('/*', cors({ origin: allowedOrigins }));
 
     // Bearer token authentication (when TINYCLAW_API_TOKEN is set)
     if (API_TOKEN) {
@@ -77,7 +83,7 @@ export function startApiServer(
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
             'Connection': 'keep-alive',
-            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Origin': process.env.TINYCLAW_SSE_ORIGIN || 'http://localhost:3000',
         });
         nodeRes.write(`event: connected\ndata: ${JSON.stringify({ timestamp: Date.now() })}\n\n`);
         addSSEClient(nodeRes);
@@ -99,6 +105,8 @@ export function startApiServer(
     const server = serve({
         fetch: app.fetch,
         port: API_PORT,
+        // Loopback by default: the API is only authenticated when TINYCLAW_API_TOKEN is set.
+        hostname: process.env.TINYCLAW_API_HOST || '127.0.0.1',
     }, () => {
         log('INFO', `API server listening on http://localhost:${API_PORT}`);
     });

@@ -10,7 +10,7 @@ services:
       - ORACLE_PWD=${ORACLE_PASSWORD:-TinyOraClaw2026}
       - ORACLE_CHARACTERSET=AL32UTF8
     ports:
-      - "1521:1521"
+      - "127.0.0.1:1521:1521"
     volumes:
       - oracle-data:/opt/oracle/oradata
     healthcheck:
@@ -39,7 +39,7 @@ services:
     container_name: tinyoraclaw-service
     profiles: ["freepdb", "default"]
     ports:
-      - "${TINYORACLAW_SERVICE_PORT:-8100}:8100"
+      - "127.0.0.1:${TINYORACLAW_SERVICE_PORT:-8100}:8100"
     environment:
       - ORACLE_MODE=freepdb
       - ORACLE_USER=${ORACLE_USER:-tinyoraclaw}
@@ -71,7 +71,7 @@ services:
     container_name: tinyoraclaw-service-adb
     profiles: ["adb"]
     ports:
-      - "${TINYORACLAW_SERVICE_PORT:-8100}:8100"
+      - "127.0.0.1:${TINYORACLAW_SERVICE_PORT:-8100}:8100"
     environment:
       - ORACLE_MODE=adb
       - ORACLE_USER=${ORACLE_USER:-ADMIN}
