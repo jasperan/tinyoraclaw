@@ -70,8 +70,11 @@ async function downloadWhatsAppMedia(message: Message, queueMessageId: string): 
         const media = await message.downloadMedia();
         if (!media || !media.data) return null;
 
-        const ext = message.type === MessageTypes.DOCUMENT && (message as any)._data?.filename
-            ? path.extname((message as any)._data.filename)
+        // whatsapp-web.js does not expose _data on its Message type; reach it through a
+        // narrow structural cast so the filename stays a checked string | undefined.
+        const internalFilename = (message as { _data?: { filename?: string } })._data?.filename;
+        const ext = message.type === MessageTypes.DOCUMENT && internalFilename
+            ? path.extname(internalFilename)
             : extFromMime(media.mimetype);
 
         const filename = `whatsapp_${queueMessageId}_${Date.now()}${ext}`;
