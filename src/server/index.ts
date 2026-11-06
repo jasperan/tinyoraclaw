@@ -48,6 +48,22 @@ export function startApiServer(
         .filter(Boolean);
     app.use('/*', cors({ origin: allowedOrigins }));
 
+    // CORS only gates response readability: a text/plain cross-origin POST is a CORS-simple request
+    // that browsers send without preflight, and c.req.json() parses it regardless of Content-Type.
+    // Browsers always attach Origin to cross-origin writes, so reject state-changing requests from
+    // origins outside the allowlist. Non-browser clients send no Origin and are unaffected.
+    app.use('/*', async (c, next) => {
+        const method = c.req.method;
+        if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+            const origin = c.req.header('Origin');
+            if (origin && !allowedOrigins.includes(origin)) {
+                log('WARN', `[API] Blocked ${method} ${c.req.path} from origin ${origin}`);
+                return c.json({ error: 'Forbidden origin' }, 403);
+            }
+        }
+        return next();
+    });
+
     // Bearer token authentication (when TINYCLAW_API_TOKEN is set)
     if (API_TOKEN) {
         app.use('/api/*', async (c, next) => {
