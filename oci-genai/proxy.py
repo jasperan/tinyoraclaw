@@ -62,6 +62,13 @@ class OCIProxyHandler(BaseHTTPRequestHandler):
 
     # ── POST /v1/chat/completions ───────────────────────────────
     def do_POST(self):
+        # A browser always sends Origin on cross-origin writes, and a text/plain POST needs no
+        # preflight, so a visited web page could otherwise spend the owner's OCI credentials.
+        # Native OpenAI SDK clients send no Origin header.
+        origin = self.headers.get("Origin")
+        if origin and origin != PROXY_ALLOW_ORIGIN:
+            return self._json(403, {"error": {"message": "Forbidden origin"}})
+
         if "/chat/completions" not in self.path:
             return self._json(404, {"error": {"message": "Not found"}})
 
