@@ -1,6 +1,8 @@
+import path from 'path';
 import { Hono } from 'hono';
 import { Conversation } from '../../lib/types';
 import { log } from '../../lib/logging';
+import { FILES_DIR } from '../../lib/config';
 import {
     getQueueStatus, getRecentResponses, getResponsesForChannel, ackResponse,
     enqueueResponse, getDeadMessages, retryDeadMessage, deleteDeadMessage,
@@ -68,6 +70,19 @@ export function createQueueRoutes(conversations: Map<string, Conversation>) {
             return c.json({ error: 'channel, sender, and message are required' }, 400);
         }
 
+        // Same invariant as collectFiles(): only files inside FILES_DIR may be attached, otherwise a
+        // caller could make a channel daemon upload any file the daemon user can read.
+        const allowedDir = path.resolve(FILES_DIR);
+        const safeFiles = (Array.isArray(files) ? files : []).filter((f) => {
+            if (typeof f !== 'string') return false;
+            const resolved = path.resolve(f);
+            if (!resolved.startsWith(allowedDir + path.sep)) {
+                log('WARN', `[API] Blocked attachment outside FILES_DIR: ${resolved}`);
+                return false;
+            }
+            return true;
+        });
+
         const messageId = `proactive_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         await enqueueResponse({
             channel,
@@ -77,7 +92,7 @@ export function createQueueRoutes(conversations: Map<string, Conversation>) {
             originalMessage: '',
             messageId,
             agent,
-            files: files && files.length > 0 ? files : undefined,
+            files: safeFiles.length > 0 ? safeFiles : undefined,
         });
 
         log('INFO', `[API] Proactive response enqueued for ${channel}/${sender}`);
