@@ -6,7 +6,8 @@ import { execSync } from 'child_process';
 import { SCRIPT_DIR } from '@tinyagi/core';
 import { unwrap, printBanner } from './shared.ts';
 
-const GITHUB_REPO = 'TinyAGI/tinyagi';
+// TinyOraClaw ships its own bundles: pulling upstream TinyAGI releases would drop the Oracle layer.
+const GITHUB_REPO = 'jasperan/tinyoraclaw';
 const UPDATE_CHECK_CACHE = path.join(process.env.HOME || '~', '.tinyagi', '.update_check');
 
 function getCurrentVersion(): string {
@@ -139,8 +140,6 @@ async function doUpdate() {
     execSync(`chmod +x "${SCRIPT_DIR}/lib/tinyagi.sh"`, { stdio: 'ignore' });
     fs.rmSync(tempDir, { recursive: true, force: true });
 
-    // Rebuild native modules
-    execSync(`cd "${SCRIPT_DIR}" && npm rebuild better-sqlite3 --silent 2>/dev/null || true`, { stdio: 'ignore' });
     spinner.stop('[3/4] Installed.');
 
     // Clear cache

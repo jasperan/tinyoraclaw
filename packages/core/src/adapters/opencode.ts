@@ -40,7 +40,7 @@ export const opencodeAdapter: AgentAdapter = {
         if (model) args.push('--model', model);
         if (systemPrompt) args.push('--agent', agentId);
         if (continueConversation) args.push('-c');
-        args.push(message);
+        args.push('--', message);
 
         let response = '';
 

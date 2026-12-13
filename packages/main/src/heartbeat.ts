@@ -5,7 +5,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import { getSettings, getAgents, SETTINGS_FILE, log } from '@tinyagi/core';
+import { getSettings, getAgents, SETTINGS_FILE, log, apiFetch } from '@tinyagi/core';
 
 const API_PORT = parseInt(process.env.TINYAGI_API_PORT || '3777', 10);
 const API_URL = `http://localhost:${API_PORT}`;
@@ -61,7 +61,7 @@ async function tick(): Promise<void> {
         }
 
         try {
-            const res = await fetch(`${API_URL}/api/message`, {
+            const res = await apiFetch(`${API_URL}/api/message`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({

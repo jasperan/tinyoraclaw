@@ -11,6 +11,20 @@ export const SETTINGS_FILE = path.join(TINYAGI_HOME, 'settings.json');
 export const CHATS_DIR = path.join(TINYAGI_HOME, 'chats');
 export const FILES_DIR = path.join(TINYAGI_HOME, 'files');
 
+/**
+ * Authorization header for in-process clients of the TinyAGI API (channels, heartbeat, CLI)
+ * when TINYAGI_API_TOKEN is set. Empty object when auth is disabled.
+ */
+export function apiAuthHeaders(): Record<string, string> {
+    const token = process.env.TINYAGI_API_TOKEN || process.env.TINYCLAW_API_TOKEN || '';
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+/** fetch() against the local TinyAGI API with the bearer token attached when configured. */
+export function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    return fetch(url, { ...init, headers: { ...apiAuthHeaders(), ...(init.headers as Record<string, string> || {}) } });
+}
+
 export function getSettings(): Settings {
     try {
         const settingsData = fs.readFileSync(SETTINGS_FILE, 'utf8');

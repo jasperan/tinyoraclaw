@@ -10,6 +10,15 @@ set -euo pipefail
 
 API_PORT="${TINYAGI_API_PORT:-3777}"
 API_BASE="http://localhost:${API_PORT}"
+
+# Send the API bearer token when TinyOraClaw runs with TINYAGI_API_TOKEN set.
+curl() {
+    if [ -n "${TINYAGI_API_TOKEN:-}" ]; then
+        command curl -H "Authorization: Bearer ${TINYAGI_API_TOKEN}" "$@"
+    else
+        command curl "$@"
+    fi
+}
 SETTINGS_FILE="$HOME/.tinyagi/settings.json"
 
 check_api() {

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
- * TinyAGI Queue Processor — Entry point.
+ * TinyOraClaw Queue Processor — Entry point.
  *
- * Initializes the SQLite queue, starts the API server, processes messages,
- * and manages lifecycle. This is the only file that should be run directly.
+ * Connects to the Oracle AI Database sidecar (queue, history, tasks, schedules),
+ * starts the API server, processes messages, and manages lifecycle.
+ * This is the only file that should be run directly.
  */
 
 import fs from 'fs';
@@ -100,12 +101,13 @@ async function processMessage(dbMsg: any): Promise<void> {
     try {
         response = await invokeAgent(agent, agentId, message, workspacePath, shouldReset, agents, teams, (text) => {
             log('INFO', `Agent ${agentId}: ${text}`);
-            insertAgentMessage({ agentId, role: 'assistant', channel, sender: agentId, messageId, content: text });
+            insertAgentMessage({ agentId, role: 'assistant', channel, sender: agentId, messageId, content: text })
+                .catch(err => log('ERROR', `Failed to persist agent progress: ${(err as Error).message}`));
             emitEvent('agent:progress', { agentId, agentName: agent.name, text, messageId });
             sendDirectResponse(text, {
                 channel, sender, senderId: data.senderId,
                 messageId, originalMessage: rawMessage, agentId,
-            });
+            }).catch(err => log('ERROR', `Failed to enqueue agent progress: ${(err as Error).message}`));
         });
     } catch (error) {
         const provider = agent.provider || 'anthropic';
@@ -113,7 +115,7 @@ async function processMessage(dbMsg: any): Promise<void> {
         log('ERROR', `${providerLabel} error (agent: ${agentId}): ${(error as Error).message}`);
         response = "Sorry, I encountered an error processing your request. Please check the queue logs.";
         const msgSender = isInternal ? data.fromAgent! : sender;
-        insertAgentMessage({ agentId, role: 'assistant', channel, sender: msgSender, messageId, content: response });
+        await insertAgentMessage({ agentId, role: 'assistant', channel, sender: msgSender, messageId, content: response });
         await sendDirectResponse(response, {
             channel, sender, senderId: data.senderId,
             messageId, originalMessage: rawMessage, agentId,
@@ -157,12 +159,27 @@ async function sendDirectResponse(
 
 const agentChains = new Map<string, Promise<void>>();
 
+let processQueueRunning = false;
+
 async function processQueue(): Promise<void> {
-    const pendingAgents = getPendingAgents();
+    // Event + poll triggers can overlap now that claims are async; one claimer at a time.
+    if (processQueueRunning) return;
+    processQueueRunning = true;
+    try {
+        await claimAndDispatch();
+    } catch (error) {
+        log('ERROR', `Queue poll failed: ${(error as Error).message}`);
+    } finally {
+        processQueueRunning = false;
+    }
+}
+
+async function claimAndDispatch(): Promise<void> {
+    const pendingAgents = await getPendingAgents();
     if (pendingAgents.length === 0) return;
 
     for (const agentId of pendingAgents) {
-        const messages = claimAllPendingMessages(agentId);
+        const messages = await claimAllPendingMessages(agentId);
         if (messages.length === 0) continue;
 
         const currentChain = agentChains.get(agentId) || Promise.resolve();
@@ -173,15 +190,16 @@ async function processQueue(): Promise<void> {
                 const msg = groupedMessages[i];
                 const ids = messageIds[i];
                 try {
-                    for (const id of ids) markProcessing(id);
+                    for (const id of ids) await markProcessing(id);
                     await processMessage(msg);
                     for (const id of ids) {
-                        completeMessage(id);
+                        await completeMessage(id);
                     }
                 } catch (error) {
                     log('ERROR', `Failed to process message ${msg.id}: ${(error as Error).message}`);
                     for (const id of ids) {
-                        failMessage(id, (error as Error).message);
+                        await failMessage(id, (error as Error).message)
+                            .catch(err => log('ERROR', `Failed to mark message ${id} failed: ${(err as Error).message}`));
                     }
                 }
             }
@@ -217,63 +235,75 @@ function logAgentConfig(): void {
 
 // ─── Start ──────────────────────────────────────────────────────────────────
 
-initQueueDb();
+let apiServer: ReturnType<typeof startApiServer> | null = null;
+let pollInterval: ReturnType<typeof setInterval> | null = null;
+let maintenanceInterval: ReturnType<typeof setInterval> | null = null;
 
-// Write PID file so the CLI can find this process
-fs.writeFileSync(path.join(TINYAGI_HOME, 'tinyagi.pid'), String(process.pid));
+async function main(): Promise<void> {
+    // Wait for the Oracle sidecar (queue + history + tasks + schedules live there)
+    await initQueueDb();
 
-// Recover any messages left in 'processing' from a previous run — they're
-// guaranteed stale because the process just restarted.
-const startupRecovered = recoverStaleMessages(0);
-if (startupRecovered > 0) {
-    log('INFO', `Startup: recovered ${startupRecovered} in-flight message(s) from previous run`);
-}
+    // Write PID file so the CLI can find this process
+    fs.writeFileSync(path.join(TINYAGI_HOME, 'tinyagi.pid'), String(process.pid));
 
-const apiServer = startApiServer({
-    startChannel,
-    stopChannel,
-    restartChannel,
-    getChannelStatus,
-    getHeartbeatStatus,
-    restart() {
-        log('INFO', 'Restart requested via API');
-        shutdown(75);
-    },
-});
+    // Recover any messages left in 'processing' from a previous run — they're
+    // guaranteed stale because the process just restarted.
+    const startupRecovered = await recoverStaleMessages(0);
+    if (startupRecovered > 0) {
+        log('INFO', `Startup: recovered ${startupRecovered} in-flight message(s) from previous run`);
+    }
 
-// Event-driven: process queue when a new message arrives
-queueEvents.on('message:enqueued', () => processQueue());
+    apiServer = startApiServer({
+        startChannel,
+        stopChannel,
+        restartChannel,
+        getChannelStatus,
+        getHeartbeatStatus,
+        restart() {
+            log('INFO', 'Restart requested via API');
+            shutdown(75);
+        },
+    });
 
-// When user manually kills an agent session, clear its promise chain
-queueEvents.on('agent:killed', ({ agentId }: { agentId: string }) => {
-    agentChains.delete(agentId);
-    log('INFO', `Cleared agent chain for ${agentId}`);
-});
+    // Event-driven: process queue when a new message arrives
+    queueEvents.on('message:enqueued', () => { void processQueue(); });
 
-// Also poll periodically in case events are missed
-const pollInterval = setInterval(() => processQueue(), 5000);
+    // When user manually kills an agent session, clear its promise chain
+    queueEvents.on('agent:killed', ({ agentId }: { agentId: string }) => {
+        agentChains.delete(agentId);
+        log('INFO', `Cleared agent chain for ${agentId}`);
+    });
 
-// Periodic maintenance (prune old completed/acked records)
-const maintenanceInterval = setInterval(() => {
-    pruneAckedResponses();
-    pruneCompletedMessages();
-}, 60 * 1000);
+    // Also poll periodically in case events are missed (or another process enqueued)
+    pollInterval = setInterval(() => { void processQueue(); }, 5000);
 
-// Load plugins
-(async () => {
+    // Periodic maintenance (prune old completed/acked records)
+    maintenanceInterval = setInterval(async () => {
+        try {
+            await pruneAckedResponses();
+            await pruneCompletedMessages();
+        } catch (error) {
+            log('ERROR', `Maintenance failed: ${(error as Error).message}`);
+        }
+    }, 60 * 1000);
+
+    // Load plugins
     await loadPlugins();
-})();
 
-// Start in-process cron scheduler
-startScheduler();
+    // Start in-process cron scheduler (schedules live in Oracle)
+    await startScheduler();
 
-// Start channels and heartbeat
-startChannels();
-startHeartbeat();
+    // Start channels and heartbeat
+    startChannels();
+    startHeartbeat();
 
-log('INFO', 'Queue processor started (SQLite)');
-logAgentConfig();
-log('INFO', `Agents: ${Object.keys(getAgents(getSettings())).join(', ')}, Teams: ${Object.keys(getTeams(getSettings())).join(', ')}`);
+    log('INFO', 'Queue processor started (Oracle AI Database via TinyOraClaw sidecar)');
+    logAgentConfig();
+    log('INFO', `Agents: ${Object.keys(getAgents(getSettings())).join(', ')}, Teams: ${Object.keys(getTeams(getSettings())).join(', ')}`);
+
+    // Drain anything that was already pending before we started
+    void processQueue();
+}
 
 // Graceful shutdown. Exit code 75 signals "restart" to the Docker entrypoint loop.
 function shutdown(exitCode = 0): void {
@@ -281,9 +311,9 @@ function shutdown(exitCode = 0): void {
     stopHeartbeat();
     stopChannels();
     stopScheduler();
-    clearInterval(pollInterval);
-    clearInterval(maintenanceInterval);
-    apiServer.close();
+    if (pollInterval) clearInterval(pollInterval);
+    if (maintenanceInterval) clearInterval(maintenanceInterval);
+    apiServer?.close();
     closeQueueDb();
     // Clean up PID file on normal shutdown (not restart)
     if (exitCode !== 75) {
@@ -294,3 +324,8 @@ function shutdown(exitCode = 0): void {
 
 process.on('SIGINT', () => { shutdown(); });
 process.on('SIGTERM', () => { shutdown(); });
+
+main().catch(error => {
+    log('ERROR', `[TinyOraClaw] Fatal startup error: ${(error as Error).message}`);
+    process.exit(1);
+});

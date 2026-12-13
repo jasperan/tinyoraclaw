@@ -11,11 +11,9 @@ Operate and manage the TinyAGI multi-agent system. This skill covers both runtim
 
 - **TinyAGI home (runtime data):** `~/.tinyagi/`
   - `settings.json` — all configuration (agents, teams, channels, models, workspace)
-  - `tinyagi.db` — SQLite queue database
-  - `tasks.json` — Kanban tasks
+  - Queue, responses, chat rooms, agent messages, kanban tasks and schedules live in **Oracle AI Database** behind the `tinyoraclaw-service` sidecar (`TINYORACLAW_SERVICE_URL`, default `http://localhost:8100`); use the REST API, not files
   - `pairing.json` — sender allowlist
   - `logs/` — queue, daemon, and channel logs
-  - `chats/` — team chain chat history
   - `events/` — real-time event files
   - `plugins/` — plugin directory
 - **TinyAGI source code:** the repo where this skill is installed (check `git rev-parse --show-toplevel` or look for `tinyagi.sh` in parent dirs)

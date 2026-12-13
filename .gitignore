@@ -26,3 +26,61 @@ Thumbs.db
 .idea/
 *.swp
 *~
+!.env.example
+
+# Python
+*.pyc
+__pycache__/
+.venv/
+*.egg-info/
+
+# Oracle sidecar
+tinyoraclaw-service/.venv/
+tinyoraclaw-service/*.egg-info/
+
+# Terraform state (contains secrets)
+*.tfstate
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl
+
+# AI workload files (local tooling only).
+# NOTE: the root AGENTS.md and .agents/skills/ are NOT ignored: TinyAGI reads AGENTS.md at
+# runtime as the built-in agent instructions and copies .agents/skills into every agent workspace.
+.claude/
+CLAUDE.md
+docs/AGENTS.md
+.mcp*
+mcp.json
+.cursorrules
+.cursor/
+.windsurf/
+.roomodes
+.roo/
+.copilot/
+.github/copilot/
+.crush/
+.openhands/
+.serena/
+.omc/
+.omx/
+.omo/
+.pi/
+.ckg/
+.codex
+.smart_goal_state.json
+
+# Generated docs / QA output (local only)
+docs/plans/
+dogfood-output/
+.playwright-mcp/
+task_plan.md
+findings.md
+progress.md
+TESTING_REPORT.md
+AGENT_HARNESS_ANNEX.md
+SKILLS_EXECUTION_SUMMARY.md
+*_FEATURES.md
+*_ENHANCEMENTS.md
+*_REPORT.md
+content/

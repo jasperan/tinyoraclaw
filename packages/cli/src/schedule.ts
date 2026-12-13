@@ -5,8 +5,8 @@ import { unwrap, required, requireSettings, printBanner } from './shared.ts';
 
 // --- schedule list ---
 
-function scheduleList(agentFilter?: string) {
-    const schedules = getSchedules();
+async function scheduleList(agentFilter?: string) {
+    const schedules = await getSchedules();
     const filtered = agentFilter
         ? schedules.filter(s => s.agentId === agentFilter)
         : schedules;
@@ -75,7 +75,7 @@ async function scheduleCreate() {
     })) || undefined;
 
     try {
-        const schedule = addSchedule({
+        const schedule = await addSchedule({
             cron: cronExpr,
             agentId,
             message,
@@ -95,10 +95,10 @@ async function scheduleCreate() {
 // --- schedule delete ---
 
 async function scheduleDelete(idOrLabel: string) {
-    const deleted = removeSchedule(idOrLabel);
+    const deleted = await removeSchedule(idOrLabel);
     if (!deleted) {
         p.log.error(`No schedule found with ID or label '${idOrLabel}'.`);
-        const schedules = getSchedules();
+        const schedules = await getSchedules();
         if (schedules.length > 0) {
             p.log.message('Available schedules:');
             for (const s of schedules) {
@@ -123,7 +123,7 @@ async function run() {
             if (arg === '--agent' && process.argv[4]) {
                 agentFilter = process.argv[4];
             }
-            scheduleList(agentFilter);
+            await scheduleList(agentFilter);
             break;
         }
         case 'create':

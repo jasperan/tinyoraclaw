@@ -1,6 +1,6 @@
 FROM node:20-slim AS builder
 
-# Install build dependencies for better-sqlite3 native module
+# Toolchain for any native npm modules (no SQLite: TinyOraClaw stores state in Oracle AI Database)
 RUN apt-get update && apt-get install -y \
     python3 \
     make \
@@ -68,6 +68,10 @@ RUN mkdir -p /root/.tinyagi /root/workspace
 ENV TINYAGI_HOME=/root/.tinyagi
 ENV NODE_ENV=production
 ENV TINYAGI_API_PORT=3777
+# Bind inside the container; docker-compose publishes the port on 127.0.0.1 only
+ENV TINYAGI_API_HOST=0.0.0.0
+# Oracle AI Database sidecar (queue, history, tasks, schedules)
+ENV TINYORACLAW_SERVICE_URL=http://tinyoraclaw-service:8100
 
 EXPOSE 3777
 

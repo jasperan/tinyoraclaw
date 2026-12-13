@@ -25,7 +25,11 @@ export function setApiBase(url: string | null): void {
 export async function checkConnection(baseUrl?: string): Promise<boolean> {
   const base = baseUrl ?? getApiBase();
   try {
-    const res = await fetch(`${base}/api/settings`, { signal: AbortSignal.timeout(3000) });
+    const token = process.env.NEXT_PUBLIC_API_TOKEN;
+    const res = await fetch(`${base}/api/settings`, {
+      signal: AbortSignal.timeout(3000),
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
     return res.ok;
   } catch {
     return false;
@@ -36,7 +40,12 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const API_BASE = getApiBase();
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
-    headers: { "Content-Type": "application/json", ...options?.headers },
+    headers: {
+      "Content-Type": "application/json",
+      // Optional: only for TinyOraClaw APIs started with TINYAGI_API_TOKEN (baked in at build time)
+      ...(process.env.NEXT_PUBLIC_API_TOKEN ? { Authorization: `Bearer ${process.env.NEXT_PUBLIC_API_TOKEN}` } : {}),
+      ...options?.headers,
+    },
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: res.statusText }));
@@ -565,24 +574,60 @@ export async function deleteCustomProvider(id: string): Promise<{ ok: boolean }>
 export function subscribeToEvents(
   onEvent: (event: EventData) => void,
   onError?: (err: Event) => void,
-  eventTypes?: string[]
+  eventTypes?: string[],
+  onConnected?: (connected: boolean) => void
 ): () => void {
-  const es = new EventSource(`${getApiBase()}/api/events/stream`);
-
-  const handler = (e: MessageEvent) => {
-    try { onEvent(JSON.parse(e.data)); } catch { /* ignore parse errors */ }
-  };
+  let closed = false;
+  let es: EventSource | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectDelay = 1000;
 
   // Listen to all known event types
   const types = eventTypes ?? [
     "message:incoming", "agent:invoke", "agent:progress",
     "agent:response", "agent:mention", "message:done",
   ];
-  for (const type of types) {
-    es.addEventListener(type, handler);
+
+  // EventSource cannot send headers; a token-protected API accepts it as a query param here.
+  const token = process.env.NEXT_PUBLIC_API_TOKEN;
+  const url = `${getApiBase()}/api/events/stream${token ? `?token=${encodeURIComponent(token)}` : ""}`;
+
+  // Reconnect with exponential backoff (1s → 30s) when the API restarts or the stream drops.
+  function connect() {
+    if (closed) return;
+    es = new EventSource(url);
+
+    const handler = (e: MessageEvent) => {
+      try { onEvent(JSON.parse(e.data)); } catch { /* ignore parse errors */ }
+    };
+    for (const type of types) {
+      es.addEventListener(type, handler);
+    }
+
+    es.onopen = () => {
+      reconnectDelay = 1000;
+      onConnected?.(true);
+    };
+
+    es.onerror = (err) => {
+      onConnected?.(false);
+      onError?.(err);
+      es?.close();
+      es = null;
+      if (!closed) {
+        reconnectTimer = setTimeout(() => {
+          reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+          connect();
+        }, reconnectDelay);
+      }
+    };
   }
 
-  if (onError) es.onerror = onError;
+  connect();
 
-  return () => es.close();
+  return () => {
+    closed = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    es?.close();
+  };
 }

@@ -133,7 +133,10 @@ async function sendMessage(argv) {
 
     const res = await fetch(`${API_BASE}/api/responses`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.TINYAGI_API_TOKEN ? { Authorization: `Bearer ${process.env.TINYAGI_API_TOKEN}` } : {}),
+        },
         body: JSON.stringify(body),
     });
 

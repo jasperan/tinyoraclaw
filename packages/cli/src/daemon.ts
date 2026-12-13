@@ -10,9 +10,17 @@ import { TINYAGI_HOME, SCRIPT_DIR } from '@tinyagi/core';
 // ── Constants ────────────────────────────────────────────────────────────────
 
 const PID_FILE = path.join(TINYAGI_HOME, 'tinyagi.pid');
+const OFFICE_PID_FILE = path.join(TINYAGI_HOME, 'tinyoffice.pid');
 const LOG_DIR = path.join(TINYAGI_HOME, 'logs');
 const API_PORT = parseInt(process.env.TINYAGI_API_PORT || '3777', 10);
 const API_URL = `http://localhost:${API_PORT}`;
+const API_TOKEN = process.env.TINYAGI_API_TOKEN || process.env.TINYCLAW_API_TOKEN || '';
+const OFFICE_URL = 'http://localhost:3000';
+
+/** Bearer header for API calls when TINYAGI_API_TOKEN is set. */
+function authHeaders(): Record<string, string> {
+    return API_TOKEN ? { Authorization: `Bearer ${API_TOKEN}` } : {};
+}
 
 const GREEN = '\x1b[32m';
 const YELLOW = '\x1b[33m';
@@ -128,10 +136,55 @@ export async function startDaemon(): Promise<void> {
         log(YELLOW, '  (waiting for server...)');
     }
 
+    startOffice();
     log(NC, `  Logs:      ${logFile}`);
 }
 
+/**
+ * Launch the local TinyOffice dashboard alongside the daemon (set TINYORACLAW_NO_OFFICE=1 to skip).
+ * The hosted portal is not used by default: the API's CORS allowlist only trusts localhost origins.
+ */
+function startOffice(): void {
+    if (process.env.TINYORACLAW_NO_OFFICE === '1') return;
+    const officeDir = path.join(SCRIPT_DIR, 'tinyoffice');
+    if (!fs.existsSync(path.join(officeDir, 'package.json'))) return;
+    if (fs.existsSync(OFFICE_PID_FILE)) {
+        try {
+            process.kill(parseInt(fs.readFileSync(OFFICE_PID_FILE, 'utf8').trim(), 10), 0);
+            log(NC, `  Office:    ${GREEN}● ${OFFICE_URL}${NC} (already running)`);
+            return;
+        } catch {
+            try { fs.unlinkSync(OFFICE_PID_FILE); } catch {}
+        }
+    }
+    try {
+        if (!fs.existsSync(path.join(officeDir, 'node_modules'))) {
+            log(NC, '  Office:    installing TinyOffice dependencies...');
+            execSync('npm install', { cwd: officeDir, stdio: 'ignore' });
+        }
+        const out = fs.openSync(path.join(LOG_DIR, 'tinyoffice.log'), 'a');
+        const child = spawn('npm', ['run', 'dev'], { cwd: officeDir, detached: true, stdio: ['ignore', out, out] });
+        fs.writeFileSync(OFFICE_PID_FILE, String(child.pid));
+        child.unref();
+        log(NC, `  Office:    ${GREEN}● ${OFFICE_URL}${NC} (PID: ${child.pid})`);
+    } catch (err) {
+        log(YELLOW, `  Office:    could not start TinyOffice (${(err as Error).message}); run "tinyagi office"`);
+    }
+}
+
+function stopOffice(): void {
+    if (!fs.existsSync(OFFICE_PID_FILE)) return;
+    const pid = parseInt(fs.readFileSync(OFFICE_PID_FILE, 'utf8').trim(), 10);
+    try {
+        process.kill(-pid, 'SIGTERM'); // detached => own process group (npm + next)
+    } catch {
+        try { process.kill(pid, 'SIGTERM'); } catch {}
+    }
+    try { fs.unlinkSync(OFFICE_PID_FILE); } catch {}
+}
+
 export function stopDaemon(): void {
+    stopOffice();
     if (!fs.existsSync(PID_FILE)) {
         log(YELLOW, 'TinyAGI is not running');
         return;
@@ -171,7 +224,7 @@ export async function statusDaemon(): Promise<void> {
 
     // Queue status
     try {
-        const qRes = await fetch(`${API_URL}/api/queue/status`);
+        const qRes = await fetch(`${API_URL}/api/queue/status`, { headers: authHeaders() });
         const q: any = await qRes.json();
         const parts: string[] = [];
         if (q.processing > 0) parts.push(`${q.processing} processing`);
@@ -213,7 +266,7 @@ export async function statusDaemon(): Promise<void> {
 export async function restartDaemon(): Promise<void> {
     // Try API-based restart first (works in container mode and normal mode)
     try {
-        const res = await fetch(`${API_URL}/api/services/restart`, { method: 'POST' });
+        const res = await fetch(`${API_URL}/api/services/restart`, { method: 'POST', headers: authHeaders() });
         const data = await res.json() as any;
         if (data.ok) {
             log(GREEN, 'TinyAGI restarting...');
@@ -238,7 +291,7 @@ export async function restartDaemon(): Promise<void> {
 }
 
 export async function openOffice(): Promise<void> {
-    const PORTAL_URL = 'https://office.tinyagicompany.com';
+    const PORTAL_URL = OFFICE_URL;
     console.log('');
     log(GREEN, `Opening TinyOffice: ${PORTAL_URL}`);
     try {

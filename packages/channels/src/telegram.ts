@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import https from 'https';
 import http from 'http';
-import { ensureSenderPaired, genId } from '@tinyagi/core';
+import { ensureSenderPaired, genId, apiFetch } from '@tinyagi/core';
 import { createSSEClient } from './sse-client';
 import { applyDefaultAgent } from './default-agent';
 
@@ -188,8 +188,17 @@ async function sendTelegramMessage(
     }
 }
 
-// Download a file from URL to local path
-function downloadFile(url: string, destPath: string): Promise<void> {
+const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB
+const MAX_REDIRECTS = 5;
+
+// Download a file from URL to local path with a size limit, redirect cap and http(s)-only URLs
+function downloadFile(url: string, destPath: string, redirectCount = 0): Promise<void> {
+    if (redirectCount > MAX_REDIRECTS) {
+        return Promise.reject(new Error('Too many redirects'));
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        return Promise.reject(new Error(`Blocked download from non-HTTP URL: ${url}`));
+    }
     return new Promise((resolve, reject) => {
         const file = fs.createWriteStream(destPath);
         const request = (url.startsWith('https') ? https.get(url, handleResponse) : http.get(url, handleResponse));
@@ -200,10 +209,27 @@ function downloadFile(url: string, destPath: string): Promise<void> {
                 if (redirectUrl) {
                     file.close();
                     fs.unlinkSync(destPath);
-                    downloadFile(redirectUrl, destPath).then(resolve).catch(reject);
+                    downloadFile(redirectUrl, destPath, redirectCount + 1).then(resolve).catch(reject);
                     return;
                 }
             }
+            const contentLength = parseInt(response.headers['content-length'] || '0', 10);
+            if (contentLength > MAX_FILE_SIZE) {
+                file.close();
+                fs.unlink(destPath, () => {});
+                reject(new Error(`File too large: ${contentLength} bytes (max ${MAX_FILE_SIZE})`));
+                return;
+            }
+            let downloadedBytes = 0;
+            response.on('data', (chunk: Buffer) => {
+                downloadedBytes += chunk.length;
+                if (downloadedBytes > MAX_FILE_SIZE) {
+                    response.destroy();
+                    file.close();
+                    fs.unlink(destPath, () => {});
+                    reject(new Error(`File download exceeded ${MAX_FILE_SIZE} bytes`));
+                }
+            });
             response.pipe(file);
             file.on('finish', () => { file.close(); resolve(); });
         }
@@ -452,7 +478,7 @@ bot.on('message', async (ctx) => {
         }
 
         // Write to queue via API
-        await fetch(`${API_BASE}/api/message`, {
+        await apiFetch(`${API_BASE}/api/message`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -495,9 +521,17 @@ async function checkOutgoingQueue(): Promise<void> {
     processingOutgoingQueue = true;
 
     try {
-        const res = await fetch(`${API_BASE}/api/responses/pending?channel=telegram`);
+        const res = await apiFetch(`${API_BASE}/api/responses/pending?channel=telegram`);
         if (!res.ok) return;
-        const responses = await res.json() as any[];
+        const responses = await res.json() as Array<{
+            id: number;
+            messageId: string;
+            message: string;
+            sender: string;
+            senderId?: string;
+            files?: string[];
+            metadata?: Record<string, any>;
+        }>;
 
         for (const resp of responses) {
             try {
@@ -554,10 +588,10 @@ async function checkOutgoingQueue(): Promise<void> {
                     log('INFO', `Sent ${pending ? 'response' : 'proactive message'} to ${sender} (${responseText.length} chars${files.length > 0 ? `, ${files.length} file(s)` : ''})`);
 
                     if (pending) pendingMessages.delete(messageId);
-                    await fetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
+                    await apiFetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
                 } else {
                     log('WARN', `No pending message for ${messageId} and no valid senderId, acking`);
-                    await fetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
+                    await apiFetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
                 }
             } catch (error) {
                 log('ERROR', `Error processing response ${resp.id}: ${(error as Error).message}`);

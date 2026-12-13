@@ -104,7 +104,7 @@ message:incoming → agent:invoke → agent:response → agent:mention
 
 ## Agent message history
 
-All agent messages are persisted to the `agent_messages` SQLite table and available via the REST API:
+All agent messages are persisted to the `TINY_AGENT_MESSAGES` Oracle table and available via the REST API:
 
 | Endpoint | Description |
 |----------|-------------|

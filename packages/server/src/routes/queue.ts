@@ -1,3 +1,4 @@
+import path from 'path';
 import { Hono } from 'hono';
 import {
     log, emitEvent, genId,
@@ -5,14 +6,15 @@ import {
     ackResponse, enqueueResponse,
     getDeadMessages, retryDeadMessage, deleteDeadMessage,
     getProcessingMessages, failMessage, getActiveAgentIds, killAgentProcess, queueEvents,
+    FILES_DIR,
 } from '@tinyagi/core';
 
 export function createQueueRoutes() {
     const app = new Hono();
 
     // GET /api/queue/status
-    app.get('/api/queue/status', (c) => {
-        const status = getQueueStatus();
+    app.get('/api/queue/status', async (c) => {
+        const status = await getQueueStatus();
         return c.json({
             incoming: status.pending,
             queued: status.queued,
@@ -24,9 +26,9 @@ export function createQueueRoutes() {
     });
 
     // GET /api/responses
-    app.get('/api/responses', (c) => {
-        const limit = parseInt(c.req.query('limit') || '20', 10);
-        const rows = getRecentResponses(limit);
+    app.get('/api/responses', async (c) => {
+        const limit = Math.min(Math.max(parseInt(c.req.query('limit') || '20', 10) || 20, 1), 200);
+        const rows = await getRecentResponses(limit);
         return c.json(rows.map((r: any) => ({
             id: r.id,
             channel: r.channel,
@@ -42,11 +44,11 @@ export function createQueueRoutes() {
     });
 
     // GET /api/responses/pending?channel=whatsapp
-    app.get('/api/responses/pending', (c) => {
+    app.get('/api/responses/pending', async (c) => {
         const channel = c.req.query('channel');
         if (!channel) return c.json({ error: 'channel query param required' }, 400);
 
-        const rows = getResponsesForChannel(channel);
+        const rows = await getResponsesForChannel(channel);
         return c.json(rows.map((r: any) => ({
             id: r.id,
             channel: r.channel,
@@ -73,8 +75,21 @@ export function createQueueRoutes() {
             return c.json({ error: 'channel, sender, and message are required' }, 400);
         }
 
+        // Same invariant as collectFiles(): only files inside FILES_DIR may be attached, otherwise a
+        // caller could make a channel daemon upload any file the daemon user can read.
+        const allowedDir = path.resolve(FILES_DIR);
+        const safeFiles = (Array.isArray(files) ? files : []).filter((f) => {
+            if (typeof f !== 'string') return false;
+            const resolved = path.resolve(f);
+            if (!resolved.startsWith(allowedDir + path.sep)) {
+                log('WARN', `[API] Blocked attachment outside FILES_DIR: ${resolved}`);
+                return false;
+            }
+            return true;
+        });
+
         const messageId = genId('proactive');
-        enqueueResponse({
+        await enqueueResponse({
             channel,
             sender,
             senderId,
@@ -82,7 +97,7 @@ export function createQueueRoutes() {
             originalMessage: '',
             messageId,
             agent,
-            files: files && files.length > 0 ? files : undefined,
+            files: safeFiles.length > 0 ? safeFiles : undefined,
         });
 
         log('INFO', `[API] Proactive response enqueued for ${channel}/${sender}`);
@@ -91,20 +106,20 @@ export function createQueueRoutes() {
     });
 
     // POST /api/responses/:id/ack — acknowledge a response
-    app.post('/api/responses/:id/ack', (c) => {
+    app.post('/api/responses/:id/ack', async (c) => {
         const id = parseInt(c.req.param('id'), 10);
-        ackResponse(id);
+        await ackResponse(id);
         return c.json({ ok: true });
     });
 
     // GET /api/queue/agents — per-agent queue depth
-    app.get('/api/queue/agents', (c) => {
-        return c.json(getAgentQueueStatus());
+    app.get('/api/queue/agents', async (c) => {
+        return c.json(await getAgentQueueStatus());
     });
 
     // GET /api/queue/dead
-    app.get('/api/queue/dead', (c) => {
-        const dead = getDeadMessages();
+    app.get('/api/queue/dead', async (c) => {
+        const dead = await getDeadMessages();
         return c.json(dead.map((m: any) => ({
             id: m.id,
             data: {
@@ -122,27 +137,27 @@ export function createQueueRoutes() {
     });
 
     // POST /api/queue/dead/:id/retry
-    app.post('/api/queue/dead/:id/retry', (c) => {
+    app.post('/api/queue/dead/:id/retry', async (c) => {
         const id = parseInt(c.req.param('id'), 10);
-        const ok = retryDeadMessage(id);
+        const ok = await retryDeadMessage(id);
         if (!ok) return c.json({ error: 'dead message not found' }, 404);
         log('INFO', `[API] Dead message ${id} retried`);
         return c.json({ ok: true });
     });
 
     // DELETE /api/queue/dead/:id
-    app.delete('/api/queue/dead/:id', (c) => {
+    app.delete('/api/queue/dead/:id', async (c) => {
         const id = parseInt(c.req.param('id'), 10);
-        const ok = deleteDeadMessage(id);
+        const ok = await deleteDeadMessage(id);
         if (!ok) return c.json({ error: 'dead message not found' }, 404);
         log('INFO', `[API] Dead message ${id} deleted`);
         return c.json({ ok: true });
     });
 
     // GET /api/queue/processing — list active processing messages + process status
-    app.get('/api/queue/processing', (c) => {
+    app.get('/api/queue/processing', async (c) => {
         const activeAgents = new Set(getActiveAgentIds());
-        const messages = getProcessingMessages();
+        const messages = await getProcessingMessages();
         return c.json(messages.map((m: any) => {
             const agent = m.agent || 'default';
             return {
@@ -161,15 +176,15 @@ export function createQueueRoutes() {
     });
 
     // POST /api/queue/processing/:id/kill — kill agent process + fail the message
-    app.post('/api/queue/processing/:id/kill', (c) => {
+    app.post('/api/queue/processing/:id/kill', async (c) => {
         const id = parseInt(c.req.param('id'), 10);
-        const messages = getProcessingMessages();
+        const messages = await getProcessingMessages();
         const msg = messages.find((m: any) => m.id === id);
         if (!msg) return c.json({ error: 'processing message not found' }, 404);
 
         const agent = msg.agent || 'default';
         const killed = killAgentProcess(agent);
-        failMessage(id, 'Manually terminated by user');
+        await failMessage(id, 'Manually terminated by user');
 
         // Signal main loop to clear the agent chain
         queueEvents.emit('agent:killed', { agentId: agent });

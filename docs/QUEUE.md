@@ -1,5 +1,7 @@
 # Queue System
 
+> **TinyOraClaw:** the queue described below is backed by Oracle AI Database (`TINY_MESSAGES`, `TINY_RESPONSES`) through the `tinyoraclaw-service` sidecar, not by `tinyagi.db`. The API and lifecycle are the same; claims use `SELECT ... FOR UPDATE SKIP LOCKED`.
+
 TinyAGI uses a SQLite-backed queue (`tinyagi.db`) to coordinate message processing across multiple channels and agents. Messages are stored in a `messages` table (incoming) and `responses` table (outgoing), with atomic transactions for reliable delivery.
 
 ## Overview

@@ -5,7 +5,7 @@ import { postToChatRoom } from '@tinyagi/teams';
 const app = new Hono();
 
 // GET /api/chatroom/:teamId — Get recent chat room messages
-app.get('/api/chatroom/:teamId', (c) => {
+app.get('/api/chatroom/:teamId', async (c) => {
     const teamId = c.req.param('teamId');
     const teams = getTeams(getSettings());
     if (!teams[teamId]) {
@@ -13,7 +13,7 @@ app.get('/api/chatroom/:teamId', (c) => {
     }
 
     const limit = parseInt(c.req.query('limit') || '100', 10);
-    const messages = getChatMessages(teamId, limit);
+    const messages = await getChatMessages(teamId, limit);
     return c.json(messages);
 });
 
@@ -31,7 +31,7 @@ app.post('/api/chatroom/:teamId', async (c) => {
         return c.json({ error: 'message is required' }, 400);
     }
 
-    const id = postToChatRoom(teamId, 'user', body.message.trim(), team.agents, {
+    const id = await postToChatRoom(teamId, 'user', body.message.trim(), team.agents, {
         channel: 'chatroom',
         sender: 'user',
         messageId: genId('chatroom'),

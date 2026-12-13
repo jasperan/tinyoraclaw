@@ -27,7 +27,7 @@ export const codexAdapter: AgentAdapter = {
         }
         if (model) args.push('--model', model);
         if (systemPrompt) args.push('-c', `developer_instructions=${systemPrompt}`);
-        args.push('--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--json', message);
+        args.push('--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '--json', '--', message);
 
         let response = '';
 

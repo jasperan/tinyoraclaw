@@ -8,14 +8,14 @@ import {
 const app = new Hono();
 
 // GET /api/projects
-app.get('/api/projects', (c) => {
+app.get('/api/projects', async (c) => {
     const status = c.req.query('status');
-    return c.json(getProjects(status));
+    return c.json(await getProjects(status));
 });
 
 // GET /api/projects/:id
-app.get('/api/projects/:id', (c) => {
-    const project = getProject(c.req.param('id'));
+app.get('/api/projects/:id', async (c) => {
+    const project = await getProject(c.req.param('id'));
     if (!project) return c.json({ error: 'project not found' }, 404);
     return c.json(project);
 });
@@ -26,7 +26,7 @@ app.post('/api/projects', async (c) => {
     if (!body.name) {
         return c.json({ error: 'name is required' }, 400);
     }
-    const project = createProject({
+    const project = await createProject({
         name: body.name,
         description: body.description,
         status: body.status,
@@ -39,16 +39,16 @@ app.post('/api/projects', async (c) => {
 app.put('/api/projects/:id', async (c) => {
     const projectId = c.req.param('id');
     const body = await c.req.json() as Partial<Project>;
-    const project = updateProject(projectId, body);
+    const project = await updateProject(projectId, body);
     if (!project) return c.json({ error: 'project not found' }, 404);
     log('INFO', `[API] Project updated: ${projectId}`);
     return c.json({ ok: true, project });
 });
 
 // DELETE /api/projects/:id
-app.delete('/api/projects/:id', (c) => {
+app.delete('/api/projects/:id', async (c) => {
     const projectId = c.req.param('id');
-    if (!deleteProject(projectId)) return c.json({ error: 'project not found' }, 404);
+    if (!await deleteProject(projectId)) return c.json({ error: 'project not found' }, 404);
     log('INFO', `[API] Project deleted: ${projectId}`);
     return c.json({ ok: true });
 });

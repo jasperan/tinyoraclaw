@@ -32,7 +32,7 @@ app.post('/api/message', async (c) => {
         resolvedAgent = routing.agentId;
     }
 
-    const rowId = enqueueMessage({
+    const rowId = await enqueueMessage({
         channel: resolvedChannel,
         sender: resolvedSender,
         senderId: senderId || undefined,
@@ -47,7 +47,7 @@ app.post('/api/message', async (c) => {
 
     // Persist user message immediately so it appears on the next poll
     if (resolvedAgent) {
-        insertAgentMessage({
+        await insertAgentMessage({
             agentId: resolvedAgent,
             role: 'user',
             channel: resolvedChannel,

@@ -40,7 +40,7 @@ export const claudeAdapter: AgentAdapter = {
         if (continueConversation) args.push('-c');
 
         if (onEvent) {
-            args.push('--output-format', 'stream-json', '--verbose', '-p', message);
+            args.push('--output-format', 'stream-json', '--verbose', '-p', '--', message);
 
             let response = '';
             const { promise, signalDone } = runCommandStreaming('claude', args, (line) => {
@@ -69,7 +69,7 @@ export const claudeAdapter: AgentAdapter = {
             return response || 'Sorry, I could not generate a response from Claude.';
         }
 
-        args.push('-p', message);
+        args.push('-p', '--', message);
         return await runCommand('claude', args, workingDir, env);
     },
 };

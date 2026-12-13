@@ -5,6 +5,7 @@
  */
 
 import http from 'http';
+import { apiAuthHeaders } from '@tinyagi/core';
 
 export interface SSEClientOptions {
     port: number;
@@ -33,7 +34,7 @@ export function createSSEClient(options: SSEClientOptions): { close: () => void 
     function connect(): void {
         if (closed) return;
 
-        const req = http.get({ hostname: 'localhost', port, path }, (res: http.IncomingMessage) => {
+        const req = http.get({ hostname: 'localhost', port, path, headers: apiAuthHeaders() }, (res: http.IncomingMessage) => {
             if (res.statusCode !== 200) {
                 res.resume();
                 scheduleReconnect();

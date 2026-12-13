@@ -14,6 +14,37 @@ export function mutateSettings(fn: (settings: Settings) => void): Settings {
     return settings;
 }
 
+const REDACTED = '***REDACTED***';
+const SECRET_KEY = /token|key|secret|password/i;
+
+/** Deep-copy settings with every secret-looking string value (bot tokens, API keys) masked. */
+export function redactSecrets(value: unknown, keyName = ''): unknown {
+    if (Array.isArray(value)) return value.map(v => redactSecrets(v));
+    if (value && typeof value === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(value)) out[k] = redactSecrets(v, k);
+        return out;
+    }
+    if (typeof value === 'string' && value && SECRET_KEY.test(keyName)) return REDACTED;
+    return value;
+}
+
+/**
+ * Replace REDACTED placeholders in an incoming update with the stored value at the same
+ * path, so a client that round-trips GET -> PUT never overwrites real secrets with the mask.
+ */
+export function restoreRedacted(incoming: unknown, stored: unknown): unknown {
+    if (incoming === REDACTED) return stored;
+    if (Array.isArray(incoming)) return incoming.map((v, i) => restoreRedacted(v, Array.isArray(stored) ? stored[i] : undefined));
+    if (incoming && typeof incoming === 'object') {
+        const base = stored && typeof stored === 'object' ? stored as Record<string, unknown> : {};
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(incoming)) out[k] = restoreRedacted(v, base[k]);
+        return out;
+    }
+    return incoming;
+}
+
 const app = new Hono();
 
 function expandHomePath(input?: string): string | undefined {
@@ -27,19 +58,22 @@ function expandHomePath(input?: string): string | undefined {
     return input;
 }
 
-// GET /api/settings
+// GET /api/settings — secrets (bot tokens, API keys) are masked
 app.get('/api/settings', (c) => {
-    return c.json(getSettings());
+    return c.json(redactSecrets(getSettings()));
 });
 
-// PUT /api/settings
+// PUT /api/settings — shallow merge; masked values keep the stored secret
 app.put('/api/settings', async (c) => {
     const body = await c.req.json();
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        return c.json({ error: 'Request body must be a JSON object' }, 400);
+    }
     const current = getSettings();
-    const merged = { ...current, ...body } as Settings;
+    const merged = { ...current, ...(restoreRedacted(body, current) as Record<string, unknown>) } as Settings;
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(merged, null, 2) + '\n');
     log('INFO', '[API] Settings updated');
-    return c.json({ ok: true, settings: merged });
+    return c.json({ ok: true, settings: redactSecrets(merged) });
 });
 
 // POST /api/setup — run initial setup (write settings + create directories)
@@ -94,7 +128,7 @@ app.post('/api/setup', async (c) => {
     }
 
     log('INFO', '[API] Setup complete');
-    return c.json({ ok: true, settings });
+    return c.json({ ok: true, settings: redactSecrets(settings) });
 });
 
 export default app;

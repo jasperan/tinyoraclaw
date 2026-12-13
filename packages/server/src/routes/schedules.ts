@@ -4,9 +4,9 @@ import { getSchedules, addSchedule, removeSchedule, updateSchedule } from '@tiny
 const app = new Hono();
 
 // GET /api/schedules — list all schedules, optionally filtered by agent
-app.get('/api/schedules', (c) => {
+app.get('/api/schedules', async (c) => {
     const agentId = c.req.query('agent');
-    let schedules = getSchedules();
+    let schedules = await getSchedules();
     if (agentId) {
         schedules = schedules.filter(s => s.agentId === agentId);
     }
@@ -31,7 +31,7 @@ app.post('/api/schedules', async (c) => {
     }
 
     try {
-        const schedule = addSchedule({
+        const schedule = await addSchedule({
             cron: body.cron,
             runAt: body.runAt,
             agentId: body.agentId,
@@ -61,7 +61,7 @@ app.put('/api/schedules/:id', async (c) => {
     }>;
 
     try {
-        const schedule = updateSchedule(id, body);
+        const schedule = await updateSchedule(id, body);
         if (!schedule) {
             return c.json({ error: `schedule '${id}' not found` }, 404);
         }
@@ -72,9 +72,9 @@ app.put('/api/schedules/:id', async (c) => {
 });
 
 // DELETE /api/schedules/:id — delete a schedule by id or label
-app.delete('/api/schedules/:id', (c) => {
+app.delete('/api/schedules/:id', async (c) => {
     const id = c.req.param('id');
-    const deleted = removeSchedule(id);
+    const deleted = await removeSchedule(id);
     if (!deleted) {
         return c.json({ error: `schedule '${id}' not found` }, 404);
     }

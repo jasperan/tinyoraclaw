@@ -9,7 +9,7 @@ import { Client, LocalAuth, Message, Chat, MessageMedia, MessageTypes } from 'wh
 import qrcode from 'qrcode-terminal';
 import fs from 'fs';
 import path from 'path';
-import { ensureSenderPaired, genId } from '@tinyagi/core';
+import { ensureSenderPaired, genId, apiFetch } from '@tinyagi/core';
 import { createSSEClient } from './sse-client';
 import { applyDefaultAgent } from './default-agent';
 
@@ -68,8 +68,11 @@ async function downloadWhatsAppMedia(message: Message, queueMessageId: string): 
         const media = await message.downloadMedia();
         if (!media || !media.data) return null;
 
-        const ext = message.type === MessageTypes.DOCUMENT && (message as any)._data?.filename
-            ? path.extname((message as any)._data.filename)
+        // whatsapp-web.js does not expose _data on its Message type; reach it through a
+        // narrow structural cast so the filename stays a checked string | undefined.
+        const internalFilename = (message as { _data?: { filename?: string } })._data?.filename;
+        const ext = message.type === MessageTypes.DOCUMENT && internalFilename
+            ? path.extname(internalFilename)
             : extFromMime(media.mimetype);
 
         const filename = `whatsapp_${queueMessageId}_${Date.now()}${ext}`;
@@ -351,7 +354,7 @@ client.on('message_create', async (message: Message) => {
         }
 
         // Write to queue via API
-        await fetch(`${API_BASE}/api/message`, {
+        await apiFetch(`${API_BASE}/api/message`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -394,9 +397,17 @@ async function checkOutgoingQueue(): Promise<void> {
     processingOutgoingQueue = true;
 
     try {
-        const res = await fetch(`${API_BASE}/api/responses/pending?channel=whatsapp`);
+        const res = await apiFetch(`${API_BASE}/api/responses/pending?channel=whatsapp`);
         if (!res.ok) return;
-        const responses = await res.json() as any[];
+        const responses = await res.json() as Array<{
+            id: number;
+            messageId: string;
+            message: string;
+            sender: string;
+            senderId?: string;
+            files?: string[];
+            metadata?: Record<string, any>;
+        }>;
 
         for (const resp of responses) {
             try {
@@ -446,10 +457,10 @@ async function checkOutgoingQueue(): Promise<void> {
                     log('INFO', `Sent ${pending ? 'response' : 'proactive message'} to ${sender} (${responseText.length} chars${files.length > 0 ? `, ${files.length} file(s)` : ''})`);
 
                     if (pending) pendingMessages.delete(messageId);
-                    await fetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
+                    await apiFetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
                 } else {
                     log('WARN', `No pending message for ${messageId} and no senderId, acking`);
-                    await fetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
+                    await apiFetch(`${API_BASE}/api/responses/${resp.id}/ack`, { method: 'POST' });
                 }
             } catch (error) {
                 log('ERROR', `Error processing response ${resp.id}: ${(error as Error).message}`);

@@ -12,3 +12,8 @@ tinyoffice
 !README.md
 docs
 .context
+tinyoraclaw-service
+oci-genai
+deploy
+*.html
+.venv

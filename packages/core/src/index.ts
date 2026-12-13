@@ -15,6 +15,7 @@ export * from './plugins';
 export * from './pairing';
 export * from './response';
 export * from './agent';
+export * from './sidecar';
 export * from './queues';
 export * from './memory';
 export * from './ids';

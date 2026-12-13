@@ -18,7 +18,7 @@ NC='\033[0m'
 # If piped (no BASH_SOURCE path), download and extract first
 if [ -z "${BASH_SOURCE[0]}" ] || [ "${BASH_SOURCE[0]}" = "bash" ]; then
     INSTALL_TMPDIR="$(mktemp -d)"
-    TARBALL_URL="https://github.com/TinyAGI/tinyagi/releases/latest/download/tinyagi-bundle.tar.gz"
+    TARBALL_URL="https://github.com/jasperan/tinyoraclaw/releases/latest/download/tinyagi-bundle.tar.gz"
     echo "Downloading TinyAGI..."
     curl -fsSL "$TARBALL_URL" | tar -xz -C "$INSTALL_TMPDIR"
     exec bash "$INSTALL_TMPDIR/tinyagi/scripts/install.sh"
@@ -65,12 +65,8 @@ fi
 chmod +x "$WRAPPER"
 chmod +x "$PROJECT_ROOT/bin/tinyclaw" 2>/dev/null || true
 
-# Rebuild native modules for this platform (bundle was built on Linux)
-if command -v npm &> /dev/null; then
-    echo -e "Rebuilding native modules..."
-    cd "$PROJECT_ROOT" && npm rebuild better-sqlite3 --silent 2>/dev/null || true
-    echo -e "  ${GREEN}✓${NC} Native modules rebuilt"
-fi
+# No native SQLite module to rebuild: TinyOraClaw stores state in Oracle AI Database via the
+# tinyoraclaw-service sidecar (docker compose up -d oracle-db tinyoraclaw-service).
 
 # Determine symlink directory
 INSTALL_DIR=""

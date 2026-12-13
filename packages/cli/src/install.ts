@@ -11,7 +11,8 @@ import { startDaemon, isRunning, openOffice } from './daemon.ts';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const GITHUB_REPO = 'TinyAGI/tinyagi';
+// TinyOraClaw ships its own bundles: pulling upstream TinyAGI releases would drop the Oracle layer.
+const GITHUB_REPO = 'jasperan/tinyoraclaw';
 
 const GREEN = '\x1b[32m';
 const YELLOW = '\x1b[33m';
@@ -89,7 +90,6 @@ export async function install(): Promise<void> {
                 fs.mkdirSync(TINYAGI_HOME, { recursive: true });
                 exec(`curl -fsSL "${bundleUrl}" | tar -xz -C "${TINYAGI_HOME}" --strip-components=1`);
 
-                exec(`cd "${TINYAGI_HOME}" && npm rebuild better-sqlite3 --silent 2>/dev/null || true`);
                 usedBundle = true;
             } catch {
                 // Bundle not available

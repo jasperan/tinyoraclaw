@@ -33,12 +33,19 @@ export function handleLongResponse(
 
 /**
  * Collect files from a response text.
+ * Only files inside FILES_DIR are accepted, so a prompt-injected agent cannot make a
+ * channel upload arbitrary files (e.g. ~/.ssh keys) that the daemon user can read.
  */
 export function collectFiles(response: string, fileSet: Set<string>): void {
     const fileRegex = /\[send_file:\s*([^\]]+)\]/g;
+    const allowedDir = path.resolve(FILES_DIR);
     let match: RegExpExecArray | null;
     while ((match = fileRegex.exec(response)) !== null) {
-        const filePath = match[1].trim();
+        const filePath = path.resolve(match[1].trim());
+        if (!filePath.startsWith(allowedDir + path.sep)) {
+            log('WARN', `Blocked file attachment outside ${allowedDir}: ${filePath}`);
+            continue;
+        }
         if (fs.existsSync(filePath)) fileSet.add(filePath);
     }
 }
@@ -76,7 +83,7 @@ export async function streamResponse(response: string, options: {
     });
     const { message: responseMessage, files: allFiles } = handleLongResponse(hookedResponse, outboundFiles);
 
-    enqueueResponse({
+    await enqueueResponse({
         channel: options.channel,
         sender: options.sender,
         senderId: options.senderId,

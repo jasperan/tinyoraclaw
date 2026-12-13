@@ -3,13 +3,13 @@ import { log } from '@tinyagi/core';
 import {
     getTasks, getTask, createTask, updateTask, deleteTask, reorderTasks,
     getComments, createComment, deleteComment, getCommentCount,
-    type Task,
+    TASK_STATUSES, type Task, type TaskStatus,
 } from '../tasks-db';
 
 const app = new Hono();
 
 // GET /api/tasks
-app.get('/api/tasks', (c) => {
+app.get('/api/tasks', async (c) => {
     const projectId = c.req.query('projectId');
     const status = c.req.query('status') as Task['status'] | undefined;
     const assignee = c.req.query('assignee');
@@ -17,14 +17,14 @@ app.get('/api/tasks', (c) => {
     if (projectId) filters.projectId = projectId;
     if (status) filters.status = status;
     if (assignee) filters.assignee = assignee;
-    return c.json(getTasks(Object.keys(filters).length ? filters : undefined));
+    return c.json(await getTasks(Object.keys(filters).length ? filters : undefined));
 });
 
 // GET /api/tasks/:id
-app.get('/api/tasks/:id', (c) => {
-    const task = getTask(c.req.param('id'));
+app.get('/api/tasks/:id', async (c) => {
+    const task = await getTask(c.req.param('id'));
     if (!task) return c.json({ error: 'task not found' }, 404);
-    const commentCount = getCommentCount(task.id);
+    const commentCount = await getCommentCount(task.id);
     return c.json({ ...task, commentCount });
 });
 
@@ -34,7 +34,7 @@ app.post('/api/tasks', async (c) => {
     if (!body.title) {
         return c.json({ error: 'title is required' }, 400);
     }
-    const task = createTask({
+    const task = await createTask({
         title: body.title,
         description: body.description,
         status: body.status,
@@ -52,7 +52,12 @@ app.put('/api/tasks/reorder', async (c) => {
     if (!body.columns) {
         return c.json({ error: 'columns map is required' }, 400);
     }
-    reorderTasks(body.columns);
+    for (const status of Object.keys(body.columns)) {
+        if (!TASK_STATUSES.includes(status as TaskStatus)) {
+            return c.json({ error: `Invalid status: ${status}` }, 400);
+        }
+    }
+    await reorderTasks(body.columns);
     return c.json({ ok: true });
 });
 
@@ -60,16 +65,16 @@ app.put('/api/tasks/reorder', async (c) => {
 app.put('/api/tasks/:id', async (c) => {
     const taskId = c.req.param('id');
     const body = await c.req.json() as Partial<Task>;
-    const task = updateTask(taskId, body);
+    const task = await updateTask(taskId, body);
     if (!task) return c.json({ error: 'task not found' }, 404);
     log('INFO', `[API] Task updated: ${taskId}`);
     return c.json({ ok: true, task });
 });
 
 // DELETE /api/tasks/:id
-app.delete('/api/tasks/:id', (c) => {
+app.delete('/api/tasks/:id', async (c) => {
     const taskId = c.req.param('id');
-    if (!deleteTask(taskId)) return c.json({ error: 'task not found' }, 404);
+    if (!await deleteTask(taskId)) return c.json({ error: 'task not found' }, 404);
     log('INFO', `[API] Task deleted: ${taskId}`);
     return c.json({ ok: true });
 });
@@ -77,21 +82,21 @@ app.delete('/api/tasks/:id', (c) => {
 // ── Comments ─────────────────────────────────────────────────────────────────
 
 // GET /api/tasks/:id/comments
-app.get('/api/tasks/:id/comments', (c) => {
+app.get('/api/tasks/:id/comments', async (c) => {
     const taskId = c.req.param('id');
-    const task = getTask(taskId);
+    const task = await getTask(taskId);
     if (!task) return c.json({ error: 'task not found' }, 404);
-    return c.json(getComments(taskId));
+    return c.json(await getComments(taskId));
 });
 
 // POST /api/tasks/:id/comments
 app.post('/api/tasks/:id/comments', async (c) => {
     const taskId = c.req.param('id');
-    const task = getTask(taskId);
+    const task = await getTask(taskId);
     if (!task) return c.json({ error: 'task not found' }, 404);
     const body = await c.req.json() as { author: string; authorType: 'user' | 'agent'; content: string };
     if (!body.content) return c.json({ error: 'content is required' }, 400);
-    const comment = createComment({
+    const comment = await createComment({
         taskId,
         author: body.author || 'User',
         authorType: body.authorType || 'user',
@@ -102,9 +107,9 @@ app.post('/api/tasks/:id/comments', async (c) => {
 });
 
 // DELETE /api/comments/:id
-app.delete('/api/comments/:id', (c) => {
+app.delete('/api/comments/:id', async (c) => {
     const commentId = c.req.param('id');
-    if (!deleteComment(commentId)) return c.json({ error: 'comment not found' }, 404);
+    if (!await deleteComment(commentId)) return c.json({ error: 'comment not found' }, 404);
     return c.json({ ok: true });
 });
 

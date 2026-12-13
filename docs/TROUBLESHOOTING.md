@@ -491,7 +491,8 @@ grep "Heartbeat" .tinyagi/logs/heartbeat.log
 
    ```bash
    tinyagi stop
-   rm -f .tinyagi/tinyagi.db
+   # TinyOraClaw: the queue lives in Oracle (no tinyagi.db). Stuck messages are
+   # recovered on start; to wipe it, TRUNCATE TABLE TINY_MESSAGES / TINY_RESPONSES as the app user.
    tinyagi start
    ```
 
@@ -507,7 +508,6 @@ Quick reference for common recovery scenarios:
 ```bash
 # Full reset (preserves settings)
 tinyagi stop
-rm -f .tinyagi/tinyagi.db
 rm -rf .tinyagi/channels/*
 rm -rf .tinyagi/whatsapp-session/*
 tinyagi start
