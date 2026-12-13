@@ -21,12 +21,12 @@ export function printBanner(): void {
 /**
  * Unwrap a clack prompt result: exit on cancel, return typed value.
  */
-export function unwrap<T>(value: T | symbol): T {
+export function unwrap<T>(value: T | symbol): Exclude<T, symbol> {
     if (p.isCancel(value)) {
         p.cancel('Operation cancelled.');
         process.exit(0);
     }
-    return value;
+    return value as Exclude<T, symbol>;
 }
 
 /**
