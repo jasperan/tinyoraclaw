@@ -87,7 +87,7 @@ class OracleIsReachedOnlyThroughTheSidecar(unittest.TestCase):
         self.assertTrue(any(m == "oracledb" for p in _files(SERVICE, ".py") for m in python_imports(p)))
 
 
-class OracleIsTheOnlyPersistenceLayer(unittest.TestCase):
+class SqliteIsNotReintroduced(unittest.TestCase):
     def test_no_sqlite_dependency_or_import(self):
         offenders = [
             f"{package_json.relative_to(ROOT)}: {name}"
@@ -113,7 +113,9 @@ class OracleIsTheOnlyPersistenceLayer(unittest.TestCase):
             for extra in project.get("optional-dependencies", {}).values():
                 requirements += extra
             offenders += [f"{pyproject.relative_to(ROOT)}: {req}" for req in requirements if SQLITE_DRIVER.search(req)]
-        self.assertEqual(offenders, [], "SQLite was replaced by Oracle; do not reintroduce a second store")
+        self.assertEqual(
+            offenders, [], "Oracle replaced SQLite for the queue, sessions, transcripts and memories; do not bring it back"
+        )
 
 
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
