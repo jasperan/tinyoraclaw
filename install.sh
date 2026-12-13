@@ -100,7 +100,8 @@ print_done() {
     echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
     echo ""
     echo -e "  ${BOLD}Location:${NC}  $INSTALL_DIR"
-    echo -e "  ${BOLD}Start:${NC}    cd $INSTALL_DIR && $PKG_MGR start"
+    echo -e "  ${BOLD}Oracle:${NC}   cd $INSTALL_DIR && docker compose up -d oracle-db tinyoraclaw-service"
+    echo -e "  ${BOLD}Start:${NC}    cd $INSTALL_DIR && node packages/cli/bin/tinyagi.mjs run"
     echo ""
 }
 

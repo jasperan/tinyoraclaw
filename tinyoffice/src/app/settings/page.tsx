@@ -12,10 +12,10 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Wifi,
   MessageSquare,
   Cpu,
   FolderOpen,
+  Wifi,
 } from "lucide-react";
 
 export default function SettingsPage() {
@@ -27,17 +27,22 @@ export default function SettingsPage() {
   const [errorMsg, setErrorMsg] = useState("");
 
   useEffect(() => {
-    getSettings()
-      .then((s) => {
-        setSettings(s);
-        setRawJson(JSON.stringify(s, null, 2));
-      })
-      .catch((err) => {
-        setErrorMsg(err.message);
-        setStatus("error");
-      })
-      .finally(() => setLoading(false));
+    loadSettings();
   }, []);
+
+  async function loadSettings() {
+    setLoading(true);
+    try {
+      const s = await getSettings();
+      setSettings(s);
+      setRawJson(JSON.stringify(s, null, 2));
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+      setStatus("error");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   const handleSave = async () => {
     try {
@@ -57,6 +62,17 @@ export default function SettingsPage() {
     }
   };
 
+  if (loading) {
+    return (
+      <div className="p-8">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <div className="h-3 w-3 animate-spin border-2 border-primary border-t-transparent" />
+          Loading settings...
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="p-8 space-y-8">
       <div className="flex items-center justify-between">
@@ -66,64 +82,59 @@ export default function SettingsPage() {
             Settings
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            View and edit TinyClaw configuration
+            View and edit TinyAGI configuration
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          {status === "saved" && (
-            <span className="flex items-center gap-1.5 text-sm text-emerald-500">
-              <CheckCircle2 className="h-4 w-4" />
-              Saved
-            </span>
-          )}
-          {status === "error" && (
-            <span className="flex items-center gap-1.5 text-sm text-destructive">
-              <AlertCircle className="h-4 w-4" />
-              {errorMsg}
-            </span>
-          )}
-          <Button onClick={handleSave} disabled={saving || loading}>
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Save className="h-4 w-4" />
+        {settings && (
+          <div className="flex items-center gap-3">
+            {status === "saved" && (
+              <span className="flex items-center gap-1.5 text-sm text-emerald-500">
+                <CheckCircle2 className="h-4 w-4" />
+                Saved
+              </span>
             )}
-            Save Settings
-          </Button>
-        </div>
+            {status === "error" && (
+              <span className="flex items-center gap-1.5 text-sm text-destructive">
+                <AlertCircle className="h-4 w-4" />
+                {errorMsg}
+              </span>
+            )}
+            <Button onClick={handleSave} disabled={saving || loading}>
+              {saving ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
+              Save Settings
+            </Button>
+          </div>
+        )}
       </div>
 
-      {loading ? (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <div className="h-3 w-3 animate-spin border-2 border-primary border-t-transparent" />
-          Loading settings...
-        </div>
-      ) : (
+      {settings && (
         <>
-          {settings && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-              <OverviewCard
-                icon={<FolderOpen className="h-4 w-4 text-muted-foreground" />}
-                title="Workspace"
-                value={settings.workspace?.name || settings.workspace?.path || "Default"}
-              />
-              <OverviewCard
-                icon={<Cpu className="h-4 w-4 text-muted-foreground" />}
-                title="Default Provider"
-                value={settings.models?.provider || "anthropic"}
-              />
-              <OverviewCard
-                icon={<Wifi className="h-4 w-4 text-muted-foreground" />}
-                title="Channels"
-                value={settings.channels?.enabled?.join(", ") || "None"}
-              />
-              <OverviewCard
-                icon={<MessageSquare className="h-4 w-4 text-muted-foreground" />}
-                title="Heartbeat"
-                value={settings.monitoring?.heartbeat_interval ? `${settings.monitoring.heartbeat_interval}s` : "Disabled"}
-              />
-            </div>
-          )}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <OverviewCard
+              icon={<FolderOpen className="h-4 w-4 text-muted-foreground" />}
+              title="Workspace"
+              value={settings.workspace?.name || settings.workspace?.path || "Default"}
+            />
+            <OverviewCard
+              icon={<Cpu className="h-4 w-4 text-muted-foreground" />}
+              title="Default Provider"
+              value={settings.models?.provider || "anthropic"}
+            />
+            <OverviewCard
+              icon={<Wifi className="h-4 w-4 text-muted-foreground" />}
+              title="Channels"
+              value={settings.channels?.enabled?.join(", ") || "None"}
+            />
+            <OverviewCard
+              icon={<MessageSquare className="h-4 w-4 text-muted-foreground" />}
+              title="Heartbeat"
+              value={settings.monitoring?.heartbeat_interval ? `${settings.monitoring.heartbeat_interval}s` : "Disabled"}
+            />
+          </div>
 
           <Card>
             <CardHeader>
@@ -145,28 +156,21 @@ export default function SettingsPage() {
               />
             </CardContent>
           </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm">API Endpoints</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div className="grid grid-cols-1 gap-3 text-sm md:grid-cols-2">
-                <ApiEndpoint method="POST" path="/api/message" desc="Send a message to the queue" />
-                <ApiEndpoint method="GET" path="/api/agents" desc="List all agents" />
-                <ApiEndpoint method="GET" path="/api/teams" desc="List all teams" />
-                <ApiEndpoint method="GET" path="/api/settings" desc="Get current settings" />
-                <ApiEndpoint method="PUT" path="/api/settings" desc="Update settings" />
-                <ApiEndpoint method="GET" path="/api/queue/status" desc="Queue status" />
-                <ApiEndpoint method="GET" path="/api/responses" desc="Recent responses" />
-                <ApiEndpoint method="GET" path="/api/events/stream" desc="SSE event stream" />
-                <ApiEndpoint method="GET" path="/api/events" desc="Recent events (polling)" />
-                <ApiEndpoint method="GET" path="/api/logs" desc="Queue processor logs" />
-                <ApiEndpoint method="GET" path="/api/chats" desc="Chat histories" />
-              </div>
-            </CardContent>
-          </Card>
         </>
+      )}
+
+      {!settings && status === "error" && (
+        <Card>
+          <CardContent className="pt-6 text-center text-sm text-muted-foreground space-y-2">
+            <p>Could not load settings. The API server may not be reachable.</p>
+            <p>
+              <a href="/control" className="text-primary underline underline-offset-2">
+                Go to Control Plane
+              </a>
+              {" "}to check the connection or change the API address.
+            </p>
+          </CardContent>
+        </Card>
       )}
     </div>
   );
@@ -183,19 +187,5 @@ function OverviewCard({ icon, title, value }: { icon: React.ReactNode; title: st
         <p className="text-sm font-medium truncate">{value}</p>
       </CardContent>
     </Card>
-  );
-}
-
-function ApiEndpoint({ method, path, desc }: { method: string; path: string; desc: string }) {
-  const methodColor = method === "POST" ? "bg-blue-500/10 text-blue-500" :
-    method === "PUT" ? "bg-orange-500/10 text-orange-500" :
-    "bg-green-500/10 text-green-500";
-
-  return (
-    <div className="flex items-center gap-3 border p-3">
-      <Badge className={`${methodColor} text-[10px] font-mono`}>{method}</Badge>
-      <code className="text-xs font-mono flex-1">{path}</code>
-      <span className="text-xs text-muted-foreground hidden lg:inline">{desc}</span>
-    </div>
   );
 }

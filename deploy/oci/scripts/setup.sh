@@ -103,8 +103,8 @@ ENVEOF
   sleep 10
 fi
 
-# -- 5. Build TinyClaw TypeScript --
-echo "--- Building TinyClaw (npm install + build) ---"
+# -- 5. Build TinyOraClaw (TinyAGI monorepo) --
+echo "--- Building TinyOraClaw (npm install + build) ---"
 cd /opt/tinyoraclaw
 npm install
 npm run build
@@ -121,7 +121,7 @@ Wants=network-online.target
 Type=simple
 User=opc
 WorkingDirectory=/opt/tinyoraclaw
-ExecStart=/usr/bin/node /opt/tinyoraclaw/dist/queue-processor.js
+ExecStart=/usr/bin/node /opt/tinyoraclaw/packages/main/dist/index.js
 Restart=on-failure
 RestartSec=10
 Environment=HOME=/home/opc
@@ -144,7 +144,7 @@ echo "=== TinyOraClaw setup completed at $(date) ==="
 echo ""
 echo "Next steps:"
 echo "  1. SSH in: ssh opc@<public-ip>"
-echo "  2. Run setup wizard: cd /opt/tinyoraclaw && ./tinyclaw.sh setup"
+echo "  2. Configure agents/channels: cd /opt/tinyoraclaw && node packages/cli/bin/tinyagi.mjs install"
 echo "  3. Start the queue: systemctl start tinyoraclaw-queue"
 echo ""
 touch /var/log/tinyoraclaw-setup-complete

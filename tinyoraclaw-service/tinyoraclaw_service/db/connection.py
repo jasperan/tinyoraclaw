@@ -50,7 +50,8 @@ class OracleConnectionManager:
         else:
             logger.info("FreePDB connection: %s", self.settings.get_dsn())
 
-        self.pool = await oracledb.create_pool_async(**params)
+        # create_pool_async() returns the pool directly (connections open lazily); it is not awaitable.
+        self.pool = oracledb.create_pool_async(**params)
         return self.pool
 
     async def close_pool(self):

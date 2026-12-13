@@ -9,10 +9,14 @@ services:
     environment:
       - ORACLE_PWD=${ORACLE_PASSWORD:-TinyOraClaw2026}
       - ORACLE_CHARACTERSET=AL32UTF8
+      # Application schema created on first boot by scripts/oracle-init (the sidecar connects as it)
+      - TINYORACLAW_DB_USER=${ORACLE_USER:-tinyoraclaw}
+      - TINYORACLAW_DB_PASSWORD=${ORACLE_PASSWORD:-TinyOraClaw2026}
     ports:
       - "127.0.0.1:1521:1521"
     volumes:
       - oracle-data:/opt/oracle/oradata
+      - ./scripts/oracle-init:/opt/oracle/scripts/setup:ro
     healthcheck:
       test:
         [
@@ -72,6 +76,9 @@ services:
     profiles: ["adb"]
     ports:
       - "127.0.0.1:${TINYORACLAW_SERVICE_PORT:-8100}:8100"
+    networks:
+      default:
+        aliases: [tinyoraclaw-service]   # the app always talks to http://tinyoraclaw-service:8100
     environment:
       - ORACLE_MODE=adb
       - ORACLE_USER=${ORACLE_USER:-ADMIN}
@@ -86,5 +93,38 @@ services:
       - AUTO_INIT=true
     restart: unless-stopped
 
+  # ─────────────────────────────────────────────────────────
+  # TinyOraClaw app (TinyAGI queue processor + API + channels)
+  # Usage: docker compose up -d oracle-db tinyoraclaw-service tinyagi
+  #   (ADB: docker compose --profile adb up -d tinyoraclaw-service-adb tinyagi)
+  # All state lives in Oracle via the sidecar; the volume only holds
+  # settings.json, agent workspaces, files and logs.
+  # ─────────────────────────────────────────────────────────
+  tinyagi:
+    build: .
+    container_name: tinyoraclaw-app
+    profiles: ["app"]
+    ports:
+      - "127.0.0.1:${TINYAGI_API_PORT:-3777}:3777"
+    volumes:
+      - tinyagi-data:/root
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TINYAGI_API_TOKEN=${TINYAGI_API_TOKEN:-}
+      - TINYORACLAW_SERVICE_URL=http://tinyoraclaw-service:8100
+      - TINYORACLAW_SERVICE_TOKEN=${TINYORACLAW_SERVICE_TOKEN:-}
+    depends_on:
+      tinyoraclaw-service:
+        condition: service_started
+        required: false
+      tinyoraclaw-service-adb:
+        condition: service_started
+        required: false
+    restart: unless-stopped
+
 volumes:
   oracle-data:
+  tinyagi-data:

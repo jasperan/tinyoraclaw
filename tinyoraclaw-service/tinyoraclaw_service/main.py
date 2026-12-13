@@ -11,10 +11,13 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from .config import TinyoraclawSettings
 from .db.connection import OracleConnectionManager
 from .db.schema import init_schema
+from .services.chat_service import ChatService
 from .services.embedding_service import EmbeddingService
 from .services.memory_service import MemoryService
 from .services.queue_service import QueueService
+from .services.schedule_service import ScheduleService
 from .services.session_service import SessionService
+from .services.task_service import TaskService
 from .services.transcript_service import TranscriptService
 from .api import api_router
 
@@ -46,13 +49,19 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning("Auto-init failed (run POST /api/init manually): %s", e)
 
-    # Create queue service
+    # Create queue + chat + kanban + schedule services (everything upstream kept in SQLite/JSON)
     if pool:
         app.state.queue_service = QueueService(pool)
-        logger.info("QueueService initialized")
+        app.state.chat_service = ChatService(pool)
+        app.state.task_service = TaskService(pool)
+        app.state.schedule_service = ScheduleService(pool)
+        logger.info("Queue, Chat, Task and Schedule services initialized")
     else:
         app.state.queue_service = None
-        logger.warning("QueueService unavailable (no pool)")
+        app.state.chat_service = None
+        app.state.task_service = None
+        app.state.schedule_service = None
+        logger.warning("Queue, Chat, Task and Schedule services unavailable (no pool)")
 
     # Create embedding + memory services
     embedding_service = None
@@ -97,7 +106,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="TinyOraClaw Service",
-    version="0.1.0",
+    version="0.2.0",
     description="Python sidecar for TinyOraClaw - Oracle AI Database powered multi-agent assistant",
     lifespan=lifespan,
 )

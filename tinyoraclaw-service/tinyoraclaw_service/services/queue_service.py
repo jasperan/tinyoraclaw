@@ -11,6 +11,17 @@ logger = logging.getLogger(__name__)
 
 MAX_RETRIES = 5
 
+_MESSAGE_COLUMNS = """
+    id, message_id, channel, sender, sender_id, message,
+    agent, files, conversation_id, from_agent, status,
+    retry_count, last_error, created_at, updated_at, claimed_by
+"""
+
+_RESPONSE_COLUMNS = """
+    id, message_id, channel, sender, sender_id, message,
+    original_message, agent, files, status, created_at, acked_at, metadata
+"""
+
 
 def _now_ms() -> int:
     """Current time in milliseconds, matching JavaScript's Date.now()."""
@@ -23,15 +34,20 @@ class QueueService:
 
     # ── Messages (incoming queue) ─────────────────────────────────────────
 
-    async def enqueue_message(self, data: EnqueueMessageRequest) -> int:
-        """INSERT into TINY_MESSAGES with status='pending', return generated id."""
+    async def enqueue_message(self, data: EnqueueMessageRequest) -> int | None:
+        """INSERT into TINY_MESSAGES with status='pending', return generated id.
+
+        Returns None when the messageId already exists (ORA-00001), mirroring upstream's
+        SQLITE_CONSTRAINT_UNIQUE handling so retried webhooks are not processed twice.
+        """
         now = _now_ms()
         files_json = json.dumps(data.files) if data.files else None
 
         async with self.pool.acquire() as conn:
             cursor = conn.cursor()
             id_var = cursor.var(oracledb.NUMBER)
-            await cursor.execute(
+            try:
+                await cursor.execute(
                 """
                 INSERT INTO TINY_MESSAGES
                     (message_id, channel, sender, sender_id, message, agent,
@@ -55,7 +71,12 @@ class QueueService:
                     "updated_at": now,
                     "out_id": id_var,
                 },
-            )
+                )
+            except oracledb.IntegrityError as e:
+                if "ORA-00001" in str(e):
+                    logger.info("Duplicate messageId %s ignored", data.messageId)
+                    return None
+                raise
             await conn.commit()
             row_id = int(id_var.getvalue()[0])
             logger.info("Enqueued message %s (row %d, agent=%s)", data.messageId, row_id, data.agent)
@@ -118,6 +139,94 @@ class QueueService:
                 "claimed_by": agent_id,
             }
 
+    async def claim_all_pending(self, agent_id: str) -> list[dict]:
+        """Atomically claim every pending message for an agent (status -> 'queued').
+
+        Upstream's queue processor batches an agent's backlog so chat-room messages can be
+        grouped into one invocation. FOR UPDATE SKIP LOCKED keeps concurrent claimers apart.
+        """
+        async with self.pool.acquire() as conn:
+            cursor = conn.cursor()
+            await cursor.execute(
+                f"""
+                SELECT {_MESSAGE_COLUMNS}
+                FROM TINY_MESSAGES
+                WHERE status = 'pending'
+                  AND (agent = :agent_id OR (agent IS NULL AND :agent_id2 = 'default'))
+                ORDER BY created_at ASC, id ASC
+                FOR UPDATE SKIP LOCKED
+                """,
+                {"agent_id": agent_id, "agent_id2": agent_id},
+            )
+            rows = await cursor.fetchall()
+            if not rows:
+                await conn.rollback()
+                return []
+
+            now = _now_ms()
+            await cursor.executemany(
+                """
+                UPDATE TINY_MESSAGES
+                SET status = 'queued', claimed_by = :agent_id, updated_at = :now
+                WHERE id = :row_id
+                """,
+                [{"agent_id": agent_id, "now": now, "row_id": r[0]} for r in rows],
+            )
+            await conn.commit()
+
+            messages = []
+            for r in rows:
+                msg = await self._row_to_message(r)
+                msg.update({"status": "queued", "claimed_by": agent_id, "updated_at": now})
+                messages.append(msg)
+            return messages
+
+    async def mark_processing(self, row_id: int) -> None:
+        """Move a claimed ('queued') message to 'processing'."""
+        async with self.pool.acquire() as conn:
+            cursor = conn.cursor()
+            await cursor.execute(
+                "UPDATE TINY_MESSAGES SET status = 'processing', updated_at = :now WHERE id = :row_id",
+                {"now": _now_ms(), "row_id": row_id},
+            )
+            await conn.commit()
+
+    async def get_processing_messages(self) -> list[dict]:
+        """Messages currently claimed ('queued') or being processed."""
+        async with self.pool.acquire() as conn:
+            cursor = conn.cursor()
+            await cursor.execute(
+                f"""
+                SELECT {_MESSAGE_COLUMNS}
+                FROM TINY_MESSAGES
+                WHERE status IN ('queued', 'processing')
+                ORDER BY updated_at ASC
+                """
+            )
+            rows = await cursor.fetchall()
+            return [await self._row_to_message(r) for r in rows]
+
+    async def get_agent_queue_status(self) -> list[dict]:
+        """Per-agent pending/queued/processing counts."""
+        async with self.pool.acquire() as conn:
+            cursor = conn.cursor()
+            await cursor.execute(
+                """
+                SELECT COALESCE(agent, 'default') AS agent,
+                       SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END),
+                       SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END)
+                FROM TINY_MESSAGES
+                WHERE status IN ('pending', 'queued', 'processing')
+                GROUP BY COALESCE(agent, 'default')
+                """
+            )
+            rows = await cursor.fetchall()
+            return [
+                {"agent": r[0], "pending": int(r[1] or 0), "queued": int(r[2] or 0), "processing": int(r[3] or 0)}
+                for r in rows
+            ]
+
     async def complete_message(self, row_id: int) -> None:
         """Mark a message as completed."""
         now = _now_ms()
@@ -171,6 +280,7 @@ class QueueService:
         """INSERT into TINY_RESPONSES with status='pending', return generated id."""
         now = _now_ms()
         files_json = json.dumps(data.files) if data.files else None
+        metadata_json = json.dumps(data.metadata) if data.metadata else None
 
         async with self.pool.acquire() as conn:
             cursor = conn.cursor()
@@ -179,10 +289,10 @@ class QueueService:
                 """
                 INSERT INTO TINY_RESPONSES
                     (message_id, channel, sender, sender_id, message,
-                     original_message, agent, files, status, created_at)
+                     original_message, agent, files, metadata, status, created_at)
                 VALUES
                     (:message_id, :channel, :sender, :sender_id, :message,
-                     :original_message, :agent, :files, 'pending', :created_at)
+                     :original_message, :agent, :files, :metadata, 'pending', :created_at)
                 RETURNING id INTO :out_id
                 """,
                 {
@@ -194,6 +304,7 @@ class QueueService:
                     "original_message": data.originalMessage,
                     "agent": data.agent,
                     "files": files_json,
+                    "metadata": metadata_json,
                     "created_at": now,
                     "out_id": id_var,
                 },
@@ -208,9 +319,8 @@ class QueueService:
         async with self.pool.acquire() as conn:
             cursor = conn.cursor()
             await cursor.execute(
-                """
-                SELECT id, message_id, channel, sender, sender_id, message,
-                       original_message, agent, files, status, created_at, acked_at
+                f"""
+                SELECT {_RESPONSE_COLUMNS}
                 FROM TINY_RESPONSES
                 WHERE channel = :channel AND status = 'pending'
                 ORDER BY created_at ASC
@@ -239,9 +349,8 @@ class QueueService:
         async with self.pool.acquire() as conn:
             cursor = conn.cursor()
             await cursor.execute(
-                """
-                SELECT id, message_id, channel, sender, sender_id, message,
-                       original_message, agent, files, status, created_at, acked_at
+                f"""
+                SELECT {_RESPONSE_COLUMNS}
                 FROM TINY_RESPONSES
                 ORDER BY created_at DESC
                 FETCH FIRST :limit ROWS ONLY
@@ -262,7 +371,7 @@ class QueueService:
             )
             rows = await cursor.fetchall()
 
-            result = {"pending": 0, "processing": 0, "completed": 0, "dead": 0, "responsesPending": 0}
+            result = {"pending": 0, "queued": 0, "processing": 0, "completed": 0, "dead": 0, "responsesPending": 0}
             for row in rows:
                 status = row[0]
                 if status in result:
@@ -323,7 +432,11 @@ class QueueService:
             return changed > 0
 
     async def recover_stale_messages(self, threshold_ms: int = 600000) -> int:
-        """Recover messages stuck in 'processing' longer than threshold (default 10 min)."""
+        """Recover messages stuck in 'queued'/'processing' longer than threshold (default 10 min).
+
+        threshold_ms=0 recovers every in-flight message (used at startup, when they are
+        guaranteed stale because the processor just restarted).
+        """
         now = _now_ms()
         cutoff = now - threshold_ms
         async with self.pool.acquire() as conn:
@@ -332,7 +445,7 @@ class QueueService:
                 """
                 UPDATE TINY_MESSAGES
                 SET status = 'pending', claimed_by = NULL, updated_at = :now
-                WHERE status = 'processing' AND updated_at < :cutoff
+                WHERE status IN ('processing', 'queued') AND updated_at <= :cutoff
                 """,
                 {"now": now, "cutoff": cutoff},
             )
@@ -412,11 +525,12 @@ class QueueService:
             "channel": await _read_lob(row[2]),
             "sender": await _read_lob(row[3]),
             "sender_id": await _read_lob(row[4]),
-            "message": await _read_lob(row[5]),
-            "original_message": await _read_lob(row[6]),
+            "message": (await _read_lob(row[5])) or "",
+            "original_message": (await _read_lob(row[6])) or "",
             "agent": await _read_lob(row[7]),
             "files": await _read_lob(row[8]),
             "status": await _read_lob(row[9]),
             "created_at": row[10],
             "acked_at": row[11],
+            "metadata": await _read_lob(row[12]) if len(row) > 12 else None,
         }

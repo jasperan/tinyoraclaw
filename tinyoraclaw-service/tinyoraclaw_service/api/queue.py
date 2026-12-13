@@ -23,7 +23,34 @@ def _get_queue_service(request: Request):
 async def enqueue_message(data: EnqueueMessageRequest, request: Request):
     svc = _get_queue_service(request)
     row_id = await svc.enqueue_message(data)
+    if row_id is None:
+        return {"id": None, "status": "duplicate"}
     return {"id": row_id, "status": "pending"}
+
+
+@router.post("/api/queue/claim-all/{agent_id}")
+async def claim_all_pending(agent_id: str, request: Request):
+    svc = _get_queue_service(request)
+    return {"messages": await svc.claim_all_pending(agent_id)}
+
+
+@router.patch("/api/queue/{row_id}/processing")
+async def mark_processing(row_id: int, request: Request):
+    svc = _get_queue_service(request)
+    await svc.mark_processing(row_id)
+    return {"status": "processing"}
+
+
+@router.get("/api/queue/processing")
+async def get_processing_messages(request: Request):
+    svc = _get_queue_service(request)
+    return {"messages": await svc.get_processing_messages()}
+
+
+@router.get("/api/queue/agents")
+async def get_agent_queue_status(request: Request):
+    svc = _get_queue_service(request)
+    return {"agents": await svc.get_agent_queue_status()}
 
 
 @router.get("/api/queue/next/{agent_id}")
@@ -81,23 +108,29 @@ async def delete_dead_message(row_id: int, request: Request):
 
 
 @router.post("/api/queue/recover-stale")
-async def recover_stale_messages(request: Request):
+async def recover_stale_messages(
+    request: Request, threshold_ms: int = Query(600000, ge=0, alias="thresholdMs"),
+):
     svc = _get_queue_service(request)
-    recovered = await svc.recover_stale_messages()
+    recovered = await svc.recover_stale_messages(threshold_ms)
     return {"recovered": recovered}
 
 
 @router.delete("/api/queue/prune/responses")
-async def prune_acked_responses(request: Request):
+async def prune_acked_responses(
+    request: Request, older_than_ms: int = Query(86400000, ge=0, alias="olderThanMs"),
+):
     svc = _get_queue_service(request)
-    pruned = await svc.prune_acked_responses()
+    pruned = await svc.prune_acked_responses(older_than_ms)
     return {"pruned": pruned}
 
 
 @router.delete("/api/queue/prune/messages")
-async def prune_completed_messages(request: Request):
+async def prune_completed_messages(
+    request: Request, older_than_ms: int = Query(86400000, ge=0, alias="olderThanMs"),
+):
     svc = _get_queue_service(request)
-    pruned = await svc.prune_completed_messages()
+    pruned = await svc.prune_completed_messages(older_than_ms)
     return {"pruned": pruned}
 
 

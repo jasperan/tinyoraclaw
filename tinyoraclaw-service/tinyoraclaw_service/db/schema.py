@@ -2,7 +2,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = "0.1.0"
+SCHEMA_VERSION = "0.2.0"
 
 # Each entry is (object_name, ddl). Names are declared here rather than
 # reverse-parsed out of the DDL text at runtime.
@@ -41,10 +41,11 @@ TABLE_DDL = [
         channel         VARCHAR2(128)  NOT NULL,
         sender          VARCHAR2(512)  NOT NULL,
         sender_id       VARCHAR2(512),
-        message         CLOB           NOT NULL,
-        original_message CLOB          NOT NULL,
+        message         CLOB,
+        original_message CLOB,
         agent           VARCHAR2(128),
         files           CLOB,
+        metadata        CLOB,
         status          VARCHAR2(20)   DEFAULT 'pending' NOT NULL,
         created_at      NUMBER(20)     NOT NULL,
         acked_at        NUMBER(20)
@@ -89,6 +90,92 @@ TABLE_DDL = [
         created_at   TIMESTAMP      DEFAULT CURRENT_TIMESTAMP
     )
     """),
+    # ── Team chat rooms + per-agent chat history (upstream chat_messages / agent_messages) ──
+    ("TINY_CHAT_MESSAGES", """
+    CREATE TABLE TINY_CHAT_MESSAGES (
+        id          NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        team_id     VARCHAR2(200)  NOT NULL,
+        from_agent  VARCHAR2(128)  NOT NULL,
+        message     CLOB           NOT NULL,
+        created_at  NUMBER(20)     NOT NULL
+    )
+    """),
+    ("TINY_AGENT_MESSAGES", """
+    CREATE TABLE TINY_AGENT_MESSAGES (
+        id          NUMBER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        agent_id    VARCHAR2(128)  NOT NULL,
+        role        VARCHAR2(20)   NOT NULL,
+        channel     VARCHAR2(128)  NOT NULL,
+        sender      VARCHAR2(512)  NOT NULL,
+        message_id  VARCHAR2(512)  NOT NULL,
+        content     CLOB,
+        created_at  NUMBER(20)     NOT NULL
+    )
+    """),
+    # ── Kanban: projects, tasks, comments (upstream tasks.db) ──
+    # Oracle stores '' as NULL, so free-text columns are nullable and the service maps NULL -> ''.
+    ("TINY_PROJECTS", """
+    CREATE TABLE TINY_PROJECTS (
+        id          VARCHAR2(64)   PRIMARY KEY,
+        name        VARCHAR2(500)  NOT NULL,
+        description CLOB,
+        prefix      VARCHAR2(32),
+        color       VARCHAR2(16)   DEFAULT '#6366f1',
+        status      VARCHAR2(20)   DEFAULT 'active' NOT NULL,
+        created_at  NUMBER(20)     NOT NULL,
+        updated_at  NUMBER(20)     NOT NULL
+    )
+    """),
+    ("TINY_TASKS", """
+    CREATE TABLE TINY_TASKS (
+        id            VARCHAR2(64)   PRIMARY KEY,
+        task_number   NUMBER(10)     DEFAULT 0 NOT NULL,
+        title         VARCHAR2(1000) NOT NULL,
+        description   CLOB,
+        status        VARCHAR2(20)   DEFAULT 'backlog' NOT NULL,
+        assignee      VARCHAR2(128),
+        assignee_type VARCHAR2(16),
+        project_id    VARCHAR2(64)   REFERENCES TINY_PROJECTS(id) ON DELETE SET NULL,
+        sort_order    NUMBER(10)     DEFAULT 0 NOT NULL,
+        created_at    NUMBER(20)     NOT NULL,
+        updated_at    NUMBER(20)     NOT NULL
+    )
+    """),
+    ("TINY_TASK_COMMENTS", """
+    CREATE TABLE TINY_TASK_COMMENTS (
+        id          VARCHAR2(64)   PRIMARY KEY,
+        task_id     VARCHAR2(64)   NOT NULL REFERENCES TINY_TASKS(id) ON DELETE CASCADE,
+        author      VARCHAR2(128)  NOT NULL,
+        author_type VARCHAR2(16)   DEFAULT 'user' NOT NULL,
+        content     CLOB           NOT NULL,
+        created_at  NUMBER(20)     NOT NULL
+    )
+    """),
+    # ── Cron / one-shot schedules (upstream schedules.json) ──
+    ("TINY_SCHEDULES", """
+    CREATE TABLE TINY_SCHEDULES (
+        id          VARCHAR2(64)   PRIMARY KEY,
+        label       VARCHAR2(200)  NOT NULL UNIQUE,
+        cron        VARCHAR2(200),
+        run_at      VARCHAR2(64),
+        agent_id    VARCHAR2(128)  NOT NULL,
+        message     CLOB           NOT NULL,
+        channel     VARCHAR2(128)  DEFAULT 'schedule' NOT NULL,
+        sender      VARCHAR2(512)  DEFAULT 'Scheduler' NOT NULL,
+        enabled     NUMBER(1)      DEFAULT 1 NOT NULL,
+        created_at  NUMBER(20)     NOT NULL
+    )
+    """),
+]
+
+# Column migrations for databases created by an older schema version.
+# Each entry is (table, column, ddl, ignorable ORA codes meaning "already applied").
+COLUMN_MIGRATIONS = [
+    ("TINY_RESPONSES", "metadata", "ALTER TABLE TINY_RESPONSES ADD (metadata CLOB)", ("ORA-01430",)),
+    # Oracle stores '' as NULL: proactive responses have an empty original message and
+    # an agent may legitimately reply with an empty string.
+    ("TINY_RESPONSES", "message", "ALTER TABLE TINY_RESPONSES MODIFY (message NULL)", ("ORA-01451",)),
+    ("TINY_RESPONSES", "original_message", "ALTER TABLE TINY_RESPONSES MODIFY (original_message NULL)", ("ORA-01451",)),
 ]
 
 INDEX_DDL = [
@@ -97,6 +184,12 @@ INDEX_DDL = [
     ("IDX_TINY_MEM_AGENT", "CREATE INDEX IDX_TINY_MEM_AGENT ON TINY_MEMORIES(agent_id)"),
     ("IDX_TINY_SESS_TEAM", "CREATE INDEX IDX_TINY_SESS_TEAM ON TINY_SESSIONS(team_id)"),
     ("IDX_TINY_TRANS_SESSION", "CREATE INDEX IDX_TINY_TRANS_SESSION ON TINY_TRANSCRIPTS(session_id, sequence_num)"),
+    ("IDX_TINY_CHAT_TEAM", "CREATE INDEX IDX_TINY_CHAT_TEAM ON TINY_CHAT_MESSAGES(team_id, id)"),
+    ("IDX_TINY_AGENT_MSG", "CREATE INDEX IDX_TINY_AGENT_MSG ON TINY_AGENT_MESSAGES(agent_id, created_at)"),
+    ("IDX_TINY_TASKS_PROJECT", "CREATE INDEX IDX_TINY_TASKS_PROJECT ON TINY_TASKS(project_id, status)"),
+    ("IDX_TINY_TASKS_STATUS", "CREATE INDEX IDX_TINY_TASKS_STATUS ON TINY_TASKS(status, sort_order)"),
+    ("IDX_TINY_TASKS_ASSIGNEE", "CREATE INDEX IDX_TINY_TASKS_ASSIGNEE ON TINY_TASKS(assignee)"),
+    ("IDX_TINY_COMMENTS_TASK", "CREATE INDEX IDX_TINY_COMMENTS_TASK ON TINY_TASK_COMMENTS(task_id, created_at)"),
 ]
 
 VECTOR_INDEX_DDL = [
@@ -144,6 +237,14 @@ async def init_schema(pool) -> dict:
     async with pool.acquire() as conn:
         for name, ddl in TABLE_DDL:
             await _create_idempotently(conn, name, ddl, "table", "table", tables_created, errors)
+        for table, column, ddl, already_applied in COLUMN_MIGRATIONS:
+            try:
+                await conn.cursor().execute(ddl)
+                logger.info("Migrated column %s.%s", table, column)
+            except Exception as e:
+                if not any(code in str(e) for code in already_applied):
+                    logger.error("Error adding column %s.%s: %s", table, column, e)
+                    errors.append({"column": f"{table}.{column}", "error": str(e)})
         for name, ddl in INDEX_DDL:
             await _create_idempotently(conn, name, ddl, "index", "index", indexes_created, errors)
         for name, ddl in VECTOR_INDEX_DDL:

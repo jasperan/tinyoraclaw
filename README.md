@@ -31,9 +31,9 @@
 
 ## What is TinyOraClaw?
 
-**TinyOraClaw** is a fork of [TinyClaw](https://github.com/TinyAGI/tinyclaw) that replaces all SQLite storage with **Oracle AI Database** as the exclusive persistence layer. Every message, conversation, and memory is stored in Oracle with in-database ONNX vector embeddings for semantic recall.
+**TinyOraClaw** is a fork of [TinyAGI](https://github.com/TinyAGI/tinyagi) (formerly TinyClaw) that replaces all SQLite and JSON-file storage with **Oracle AI Database** as the exclusive persistence layer. Every queued message, response, team chat room post, agent DM, kanban task, schedule, and memory is stored in Oracle, with in-database ONNX vector embeddings for semantic recall.
 
-TinyClaw is a multi-agent, multi-team, multi-channel 24/7 AI assistant framework. TinyOraClaw preserves all of its capabilities while adding enterprise-grade persistence and vector search.
+TinyAGI is a multi-agent, multi-team, multi-channel 24/7 AI assistant framework. TinyOraClaw preserves all of its capabilities while adding enterprise-grade persistence and vector search.
 
 ## Architecture at a Glance
 
@@ -67,12 +67,13 @@ TinyClaw is a multi-agent, multi-team, multi-channel 24/7 AI assistant framework
 
 ### Key Features
 
-Everything from TinyClaw:
+Everything from TinyAGI:
 - **Multi-agent**: Run multiple isolated AI agents with specialized roles
 - **Multi-team collaboration**: Agents hand off work via chain execution and fan-out
 - **Multi-channel**: Discord, WhatsApp, and Telegram
 - **Web portal (TinyOffice)**: Browser-based dashboard for chat, agents, teams, tasks, logs
-- **Team Observation**: Observe agent team conversations in real-time
+- **Team chat rooms + agent DMs**: Persistent `#team` rooms and per-agent message history
+- **Kanban tasks + schedules**: Projects, tasks, comments, and cron schedules from the CLI or TinyOffice
 
 Plus Oracle AI Database:
 - **Oracle AI Database** as exclusive storage backend (not SQLite, not files)
@@ -86,7 +87,7 @@ Plus Oracle AI Database:
 
 ```
 ┌─────────────────────────────────────────────────┐
-│  TinyClaw (TypeScript/Node.js)                  │
+│  TinyAGI monorepo (TypeScript/Node.js)          │
 │  ├── Channels: Discord, Telegram, WhatsApp      │
 │  ├── Hono API Server (:3777) ◄──────────┐      │
 │  ├── Queue Processor                     │      │
@@ -94,7 +95,9 @@ Plus Oracle AI Database:
 │           │ HTTP/REST                    │      │
 │           ▼                              │      │
 │  TinyOraClaw Service (Python FastAPI :8100)      │
-│  ├── Message Queue API                          │
+│  ├── Message Queue + Response API               │
+│  ├── Chat Rooms / Agent Messages API            │
+│  ├── Kanban (Projects/Tasks) + Schedules API    │
 │  ├── Memory Service (VECTOR_EMBEDDING)          │
 │  ├── Session Service                            │
 │  ├── Transcript Service                         │
@@ -107,6 +110,9 @@ Plus Oracle AI Database:
 │  ├── TINY_MEMORIES   (VECTOR(384) + COSINE)     │
 │  ├── TINY_SESSIONS   (JSON CLOB history)         │
 │  ├── TINY_TRANSCRIPTS (audit log)                │
+│  ├── TINY_CHAT_MESSAGES / TINY_AGENT_MESSAGES    │
+│  ├── TINY_PROJECTS / TINY_TASKS / *_COMMENTS     │
+│  ├── TINY_SCHEDULES  (cron jobs)                 │
 │  └── TINY_META       (schema versioning)         │
 ├─────────────────────────────────────────────────┤
 │  TinyOffice (Next.js :3000) ─────────────┘      │
@@ -125,7 +131,7 @@ The **tinyoraclaw-service** sidecar handles all Oracle operations:
 - Session persistence (JSON CLOB)
 - Full audit transcripts
 
-Upstream TinyClaw connects to the sidecar via HTTP/REST, replacing all SQLite calls.
+The TypeScript packages (`packages/core`, `packages/server`, `packages/main`, ...) talk to the sidecar via HTTP/REST (`packages/core/src/sidecar.ts`), replacing upstream's `better-sqlite3` queue, `tasks.db`, and `schedules.json`. Legacy `projects.json`, `tasks.json`, and `schedules.json` files are imported into Oracle on first start and renamed `*.migrated`.
 
 ## Quick Start
 
@@ -169,7 +175,7 @@ docker compose up oracle-db tinyoraclaw-service -d
 docker compose logs -f oracle-db
 ```
 
-### 3. Install TinyClaw
+### 3. Install & Build
 
 ```bash
 npm install
@@ -179,25 +185,33 @@ npm run build
 ### 4. Configure & Run
 
 ```bash
-# Set up agents via the TinyClaw setup wizard
-./tinyclaw.sh setup
+# Configure defaults and start the daemon (queue, API, channels, heartbeat, TinyOffice)
+node packages/cli/bin/tinyagi.mjs run
 
-# Start everything (queue, channels, heartbeat, TinyOffice dashboard)
-./tinyclaw.sh start
+# Day-to-day (after `npm link` or a global install, `tinyagi` is on your PATH)
+tinyagi status
+tinyagi agent list
+tinyagi schedule list
+tinyagi stop
 ```
 
 **TinyOffice** launches automatically at [http://localhost:3000](http://localhost:3000). Open it in your browser to watch agents communicate in real time, manage teams, chat via the web console, and monitor the message queue.
 
-To run just the queue processor standalone:
+To run just the queue processor + API server in the foreground:
 ```bash
-npm run queue
+npm start
 ```
+
+Set `TINYORACLAW_NO_OFFICE=1` to skip the local TinyOffice auto-launch.
 
 ## Docker Compose
 
 ```bash
-# Full stack: Oracle + Sidecar (default)
+# Oracle + Sidecar (default)
 docker compose up -d
+
+# Oracle + Sidecar + the TinyAGI daemon/API in a container (API on 127.0.0.1:3777)
+docker compose --profile app up -d oracle-db tinyoraclaw-service tinyagi
 
 # Oracle only (for local dev against sidecar)
 docker compose up oracle-db -d
@@ -216,8 +230,12 @@ docker compose --profile adb up tinyoraclaw-service-adb -d
 | `TINY_MEMORIES` | Long-term memory | `VECTOR(384)` + COSINE index for semantic recall |
 | `TINY_SESSIONS` | Chat history | JSON CLOB per team (replaces filesystem .md) |
 | `TINY_TRANSCRIPTS` | Audit log | Full conversation record with agent attribution |
+| `TINY_CHAT_MESSAGES` | Team chat rooms | Persistent `[#team: ...]` history |
+| `TINY_AGENT_MESSAGES` | Agent DM history | Per-agent user/agent/teammate messages |
+| `TINY_PROJECTS` / `TINY_TASKS` / `TINY_TASK_COMMENTS` | Kanban board | Per-project task numbering, cascading comments |
+| `TINY_SCHEDULES` | Cron schedules | Unique labels; the daemon re-syncs every 30s |
 
-All tables support **multi-agent isolation** via `agent_id` column.
+Queue, memory, session, and message tables support **multi-agent isolation** via an `agent_id` column. On the `latest-lite` Free image (no `USERS` tablespace), `scripts/oracle-init/01-create-app-user.sh` creates the app user with an ASSM tablespace so `VECTOR` columns work.
 
 ## Configuration
 
@@ -241,6 +259,10 @@ ORACLE_PASSWORD=Welcome12345*  # pragma: allowlist secret
 ORACLE_DSN=(description= (retry_count=20)(retry_delay=3)...)
 ```
 
+### API Security
+
+The Hono API binds to `127.0.0.1` by default (`TINYAGI_API_HOST`), only accepts browser requests from `TINYAGI_CORS_ORIGINS` (default `http://localhost:3000`), and rejects cross-origin writes. Set `TINYAGI_API_TOKEN` to require a bearer token on every route except `/api/status`; channels, heartbeat, the CLI, and agent skills read it from the environment, and TinyOffice reads `NEXT_PUBLIC_API_TOKEN` at build time. `GET /api/settings` redacts secrets. The sidecar has its own token, `TINYORACLAW_SERVICE_TOKEN`.
+
 See [.env.example](.env.example) for full configuration reference.
 
 ## Sidecar API
@@ -252,8 +274,12 @@ The Python FastAPI sidecar exposes these endpoints on port 8100:
 | `/api/health` | GET | Readiness + DB connectivity |
 | `/api/init` | POST | Manual schema initialization |
 | `/api/queue/enqueue` | POST | Add message to queue |
-| `/api/queue/next/{agent_id}` | GET | Claim next pending message |
+| `/api/queue/claim-all/{agent_id}` | POST | Claim all pending messages for an agent |
 | `/api/queue/status` | GET | Queue counts by status |
+| `/api/chat-messages/{team_id}` | GET/POST | Team chat room history |
+| `/api/agent-messages/{agent_id}` | GET | Agent DM history |
+| `/api/projects`, `/api/tasks` | CRUD | Kanban projects, tasks, comments |
+| `/api/schedules` | CRUD | Cron schedules |
 | `/api/memory/remember` | POST | Store memory with auto-embedding |
 | `/api/memory/recall` | POST | Semantic vector search |
 | `/api/sessions/save` | POST | Persist chat session |
@@ -270,20 +296,20 @@ Deploy a fully configured TinyOraClaw instance on OCI with Oracle AI Database, a
 - OCI Compute instance (shape of your choice, ARM A1.Flex is Always Free)
 - Oracle AI Database 26ai Free container (or managed Autonomous DB)
 - TinyOraClaw Python sidecar (auto-init schema)
-- Node.js 22 with TinyClaw built and ready
+- Node.js 22 with TinyOraClaw built and ready
 - Systemd service for the queue processor
 
 **After deployment:**
 ```bash
 ssh opc@<public-ip>
 cd /opt/tinyoraclaw
-./tinyclaw.sh setup        # configure agents
+node packages/cli/bin/tinyagi.mjs install   # configure agents
 systemctl start tinyoraclaw-queue  # start processing
 ```
 
 ## TinyOffice Dashboard
 
-TinyOffice is a Next.js web dashboard that launches automatically with `./tinyclaw.sh start`. It connects to the Hono API server via SSE for real-time updates.
+TinyOffice is a Next.js web dashboard that launches automatically with `tinyagi start`. It connects to the Hono API server via SSE for real-time updates.
 
 **URL:** [http://localhost:3000](http://localhost:3000) (starts automatically)
 
@@ -357,14 +383,14 @@ See [`oci-genai/README.md`](oci-genai/README.md) for full documentation.
 | [OracLaw](https://github.com/jasperan/oraclaw) | OpenClaw | TypeScript + Python | Code-aware AI with Oracle memory |
 | [PicoOraClaw](https://github.com/jasperan/picooraclaw) | PicoClaw | Go | Lightweight agent with Oracle storage |
 | [ZeroOraClaw](https://github.com/jasperan/zerooraclaw) | ZeroClaw | Rust | High-performance agent with Oracle backend |
-| [**TinyOraClaw**](https://github.com/jasperan/tinyoraclaw) | TinyClaw | TypeScript + Python | Multi-agent teams with Oracle persistence |
+| [**TinyOraClaw**](https://github.com/jasperan/tinyoraclaw) | TinyAGI (TinyClaw) | TypeScript + Python | Multi-agent teams with Oracle persistence |
 | [IronOraClaw](https://github.com/jasperan/ironoraclaw) | IronClaw | Rust | Secure AI assistant with Oracle backend |
 
 ## License
 
 MIT License, see [LICENSE](LICENSE) for details.
 
-Based on [TinyClaw](https://github.com/TinyAGI/tinyclaw) by Jian Liao.
+Based on [TinyAGI](https://github.com/TinyAGI/tinyagi) (formerly TinyClaw) by Jian Liao.
 
 ---
 

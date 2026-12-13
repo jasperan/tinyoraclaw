@@ -2,20 +2,37 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 import { usePolling } from "@/lib/hooks";
 import {
   getAgents, getTeams, type AgentConfig, type TeamConfig,
 } from "@/lib/api";
+import Image from "next/image";
 import {
-  Zap, Plus, Users, LayoutDashboard, ScrollText,
-  Settings, SlidersHorizontal, ClipboardList, Building2,
+  Plus, Hash, Network, FolderKanban,
+  Settings, SlidersHorizontal, Building2,
+  Sun, Moon, SlidersVertical,
 } from "lucide-react";
+
+export const AGENT_COLORS = [
+  "bg-blue-500", "bg-emerald-500", "bg-purple-500", "bg-orange-500",
+  "bg-pink-500", "bg-cyan-500", "bg-yellow-500", "bg-red-500",
+];
+
+export function agentColor(agentId: string): string {
+  let hash = 0;
+  for (let i = 0; i < agentId.length; i++) {
+    hash = ((hash << 5) - hash + agentId.charCodeAt(i)) | 0;
+  }
+  return AGENT_COLORS[Math.abs(hash) % AGENT_COLORS.length];
+}
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { data: agents } = usePolling<Record<string, AgentConfig>>(getAgents, 5000);
-  const { data: teams } = usePolling<Record<string, TeamConfig>>(getTeams, 5000);
+  const { resolvedTheme, setTheme } = useTheme();
+  const { data: agents } = usePolling<Record<string, AgentConfig>>(getAgents, 0);
+  const { data: teams } = usePolling<Record<string, TeamConfig>>(getTeams, 0);
 
   const agentEntries = agents ? Object.entries(agents) : [];
   const teamEntries = teams ? Object.entries(teams) : [];
@@ -24,33 +41,30 @@ export function Sidebar() {
     <aside className="flex h-screen w-64 flex-col border-r bg-card">
       {/* Header */}
       <div className="flex items-center gap-2.5 px-4 pt-4 pb-2">
-        <div className="flex h-7 w-7 items-center justify-center bg-primary text-primary-foreground">
-          <Zap className="h-3.5 w-3.5" />
-        </div>
-        <span className="text-sm font-bold tracking-tight">TinyClaw</span>
+        <Image src="/icon.png" alt="TinyAGI" width={24} height={24} className="h-6 w-6" />
+        <span className="text-base font-bold tracking-tight flex-1">TinyAGI</span>
+        <button
+          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+          className="p-1 text-muted-foreground hover:text-foreground transition-colors"
+          title={resolvedTheme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        >
+          {resolvedTheme === "dark" ? (
+            <Sun className="h-3.5 w-3.5" />
+          ) : (
+            <Moon className="h-3.5 w-3.5" />
+          )}
+        </button>
       </div>
 
-      {/* New Chat + Dashboard + Logs */}
+      {/* Navigation */}
       <div className="px-3 pt-2 pb-1 space-y-0.5">
-        <Link
-          href="/console"
-          className={cn(
-            "flex items-center gap-2 w-full px-3 py-2 text-sm font-medium border transition-colors",
-            pathname === "/console"
-              ? "border-primary/50 bg-primary/10 text-foreground"
-              : "border-border hover:border-primary/30 hover:bg-muted text-muted-foreground"
-          )}
-        >
-          <Plus className="h-4 w-4" />
-          New Chat
-        </Link>
         {[
-          { href: "/", label: "Dashboard", icon: LayoutDashboard },
-          { href: "/office", label: "Office", icon: Building2 },
-          { href: "/tasks", label: "Tasks", icon: ClipboardList },
-          { href: "/logs", label: "Logs", icon: ScrollText },
-        ].map(({ href, label, icon: Icon }) => {
-          const active = href === "/" ? pathname === "/" : pathname.startsWith(href);
+          { href: "/", label: "Office", icon: Building2, exact: true },
+          { href: "/control", label: "Control", icon: SlidersVertical },
+          { href: "/company", label: "Company", icon: Network },
+          { href: "/projects", label: "Projects", icon: FolderKanban },
+        ].map(({ href, label, icon: Icon, exact }: { href: string; label: string; icon: typeof Building2; exact?: boolean }) => {
+          const active = exact ? pathname === href : pathname === href || pathname.startsWith(href + "/");
           return (
             <Link
               key={href}
@@ -88,22 +102,22 @@ export function Sidebar() {
           <div className="space-y-0.5">
             {agentEntries.length > 0 ? (
               agentEntries.map(([id, agent]) => {
-                const href = `/chat/agent/${id}`;
+                const href = `/agents/${id}`;
                 const active = pathname === href;
                 return (
                   <Link
                     key={id}
                     href={href}
                     className={cn(
-                      "flex items-center gap-2.5 px-2 py-1.5 text-sm transition-colors group",
+                      "flex items-center gap-2.5 px-2 py-1.5 text-sm transition-colors",
                       active
                         ? "bg-accent text-accent-foreground"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground"
                     )}
                   >
                     <div className={cn(
-                      "flex h-6 w-6 items-center justify-center text-[10px] font-bold uppercase shrink-0",
-                      active ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"
+                      "flex h-6 w-6 items-center justify-center text-[10px] font-bold uppercase shrink-0 text-white",
+                      agentColor(id)
                     )}>
                       {agent.name.slice(0, 2)}
                     </div>
@@ -145,30 +159,25 @@ export function Sidebar() {
           <div className="space-y-0.5">
             {teamEntries.length > 0 ? (
               teamEntries.map(([id, team]) => {
-                const href = `/chat/team/${id}`;
+                const href = `/team/${id}`;
                 const active = pathname === href;
                 return (
                   <Link
                     key={id}
                     href={href}
                     className={cn(
-                      "flex items-center gap-2.5 px-2 py-1.5 text-sm transition-colors group",
+                      "flex items-center gap-2 px-2 py-1.5 text-sm transition-colors group",
                       active
                         ? "bg-accent text-accent-foreground"
                         : "text-muted-foreground hover:bg-muted hover:text-foreground"
                     )}
                   >
-                    <div className={cn(
-                      "flex h-6 w-6 items-center justify-center shrink-0",
-                      active ? "bg-primary text-primary-foreground" : "bg-secondary text-secondary-foreground"
-                    )}>
-                      <Users className="h-3 w-3" />
-                    </div>
+                    <Hash className={cn(
+                      "h-3.5 w-3.5 shrink-0",
+                      active ? "text-primary" : "text-muted-foreground"
+                    )} />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm leading-tight">{team.name}</p>
-                      <p className="truncate text-[10px] text-muted-foreground leading-tight">
-                        {team.agents.length} agent{team.agents.length !== 1 ? "s" : ""}
-                      </p>
+                      <p className="truncate text-sm leading-tight">{team.name.toLowerCase().replace(/\s+/g, "-")}</p>
                     </div>
                   </Link>
                 );
@@ -186,8 +195,8 @@ export function Sidebar() {
         </div>
       </div>
 
-      {/* Bottom: Settings only */}
-      <div className="border-t px-3 py-2">
+      {/* Bottom: Settings + Toggle */}
+      <div className="border-t px-3 py-2 space-y-0.5">
         <Link
           href="/settings"
           className={cn(
@@ -200,14 +209,6 @@ export function Sidebar() {
           <Settings className="h-3.5 w-3.5" />
           Settings
         </Link>
-      </div>
-
-      {/* Status */}
-      <div className="px-4 py-3 border-t">
-        <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
-          <div className="h-1.5 w-1.5 animate-pulse-dot bg-primary" />
-          Queue Processor Active
-        </div>
       </div>
     </aside>
   );

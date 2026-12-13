@@ -1,21 +1,32 @@
 # Dependencies
 node_modules/
 package-lock.json
+.next
 
 # TypeScript build output
 dist/
+*.tsbuildinfo
 
-# TinyClaw runtime files
-.tinyclaw
+# TinyAGI runtime files
+.tinyagi
 
 .wwebjs_cache
 *.log
 
 # Environment variables
 .env
+.env.*
 
 # OS files
 .DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*~
+!.env.example
 
 # Python
 *.pyc
@@ -27,18 +38,17 @@ __pycache__/
 tinyoraclaw-service/.venv/
 tinyoraclaw-service/*.egg-info/
 
-# Design docs (local only)
-docs/plans/
+# Terraform state (contains secrets)
+*.tfstate
+*.tfstate.backup
+.terraform/
+.terraform.lock.hcl
 
-# Editor
-.vscode/
-.idea/
-*.swp
-
-# AI workload files
+# AI workload files (local tooling only).
+# NOTE: the root AGENTS.md and .agents/skills/ are NOT ignored: TinyAGI reads AGENTS.md at
+# runtime as the built-in agent instructions and copies .agents/skills into every agent workspace.
 .claude/
 CLAUDE.md
-AGENTS.md
 docs/AGENTS.md
 .mcp*
 mcp.json
@@ -49,59 +59,28 @@ mcp.json
 .roo/
 .copilot/
 .github/copilot/
-
-# Dogfood / QA output
-dogfood-output/
-.playwright-mcp/
-
-
-# OpenCode-generated documentation (local reference only)
-TESTING_REPORT.md
-AGENT_HARNESS_ANNEX.md
-SKILLS_EXECUTION_SUMMARY.md
-
-# Generated documentation
-docs/plans/
-docs/*.md
-!docs/README.md
-*_FEATURES.md
-*_ENHANCEMENTS.md
-*_REPORT.md
-
-# Terraform state (contains secrets)
-*.tfstate
-*.tfstate.backup
-.terraform/
-.terraform.lock.hcl
-
-.agents/
 .crush/
 .openhands/
 .serena/
-content/
+.omc/
+.omx/
+.omo/
+.pi/
+.ckg/
+.codex
+.smart_goal_state.json
 
-# Auto-added by install-pre-commit-hooks.sh
+# Generated docs / QA output (local only)
+docs/plans/
+dogfood-output/
+.playwright-mcp/
 task_plan.md
 findings.md
 progress.md
-
-# Agent conversation / runtime state (never tracked)
-.omc/sessions/
-.omc/state/
-.omc/prd.json
-.omc/progress.txt
-.omc/project-memory.json
-.omc/notepad.md
-.omx/logs/
-.omx/state/
-.omx/metrics.json
-.omx/context/
-.omx/plans/
-.pi/goals/
-.pi/subagents/
-.claude/settings.local.json
-.claude/launch.json
-.codex
-.omo/
-.ckg/
-.smart_goal_state.json
+TESTING_REPORT.md
+AGENT_HARNESS_ANNEX.md
+SKILLS_EXECUTION_SUMMARY.md
+*_FEATURES.md
+*_ENHANCEMENTS.md
+*_REPORT.md
+content/

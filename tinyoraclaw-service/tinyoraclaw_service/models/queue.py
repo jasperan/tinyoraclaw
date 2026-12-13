@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import Any, Optional
 
 
 class EnqueueMessageRequest(BaseModel):
@@ -23,6 +23,7 @@ class EnqueueResponseRequest(BaseModel):
     originalMessage: str
     agent: Optional[str] = None
     files: Optional[list[str]] = None
+    metadata: Optional[dict[str, Any]] = None
 
 
 class FailMessageRequest(BaseModel):
@@ -31,6 +32,7 @@ class FailMessageRequest(BaseModel):
 
 class QueueStatusResponse(BaseModel):
     pending: int = 0
+    queued: int = 0
     processing: int = 0
     completed: int = 0
     dead: int = 0
