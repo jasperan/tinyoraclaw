@@ -11,7 +11,8 @@
     "telegram": "node dist/channels/telegram-client.js",
     "queue": "node dist/queue-processor.js",
     "visualize": "node dist/visualizer/team-visualizer.js",
-    "tinyoffice": "cd tinyoffice && npm run dev"
+    "tinyoffice": "cd tinyoffice && npm run dev",
+    "test": "bash scripts/check.sh"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.9",
