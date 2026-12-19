@@ -25,6 +25,7 @@
     "chatroom": "npm run chatroom -w @tinyagi/visualizer",
     "tinyoffice": "cd tinyoffice && npm run dev",
     "sidecar": "cd tinyoraclaw-service && uv run uvicorn tinyoraclaw_service.main:app --host 127.0.0.1 --port 8100",
+    "test": "bash scripts/check.sh",
     "test:sidecar": "cd tinyoraclaw-service && uv run --extra dev pytest -q"
   },
   "devDependencies": {

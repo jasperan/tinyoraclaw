@@ -1,16 +1,27 @@
 """Test configuration and shared fixtures for TinyOraClaw service tests.
 
-Uses mock services by default so tests can run without an Oracle database.
-Set TINYORACLAW_TEST_LIVE=1 + provide Oracle credentials to run against a real DB.
+Tests run against mock pools and never open an Oracle connection: the driver's connect and pool
+functions are replaced by the autouse guard below, so a test that reaches for a database fails loudly
+instead of connecting to whatever instance the environment points at.
 """
 
 from unittest.mock import AsyncMock, MagicMock
 
+import oracledb
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
 from tinyoraclaw_service.config import TinyoraclawSettings
+
+
+@pytest.fixture(autouse=True)
+def _block_live_oracle(monkeypatch):
+    def blocked(*_args, **_kwargs):
+        raise RuntimeError("tests must not open Oracle connections; use the mock pool or connection")
+
+    for name in ("connect", "connect_async", "create_pool", "create_pool_async"):
+        monkeypatch.setattr(oracledb, name, blocked)
 
 
 # ---------------------------------------------------------------------------
